@@ -1,0 +1,46 @@
+{
+	default_sni {$SITE_HOST}
+}
+
+{$SITE_HOST} {
+	tls {
+		issuer acme https://acme-v02.api.letsencrypt.org/directory {
+			profile shortlived
+		}
+	}
+	route {
+		@need_gateway_auth {
+			not header_regexp Cookie "(^|;\s*)pgw={$GATEWAY_TOKEN}(;|$)"
+		}
+		basic_auth @need_gateway_auth {
+			{$GATEWAY_USER} {$GATEWAY_HASH}
+		}
+		header @need_gateway_auth +Set-Cookie "pgw={$GATEWAY_TOKEN}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax"
+		@uploads {
+			method POST
+			path /api/sessions/*/files /api/extensions/upload
+		}
+		handle @uploads {
+			request_body {
+				max_size 26MiB
+			}
+			reverse_proxy backend:8000 {
+				header_up -Authorization
+			}
+		}
+		@backend path /api/* /ws/*
+		handle @backend {
+			request_body {
+				max_size 256KB
+			}
+			reverse_proxy backend:8000 {
+				header_up -Authorization
+			}
+		}
+		handle {
+			root * /srv
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}

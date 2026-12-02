@@ -1,0 +1,48 @@
+services:
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: ./deploy/backend.env
+    environment:
+      DATABASE_PATH: /data/roundtable.db
+      WORKBENCH_DATA: /data/workbench
+      SESSION_COOKIE_SECURE: "1"
+      SANDBOX_ENABLED: "0"
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:-}
+    volumes:
+      - app-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  caddy:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST in .env}
+      GATEWAY_USER: ${GATEWAY_USER:?set GATEWAY_USER in .env}
+      GATEWAY_HASH: ${GATEWAY_HASH:?set GATEWAY_HASH in .env}
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  app-data:
+  caddy-data:
+  caddy-config:

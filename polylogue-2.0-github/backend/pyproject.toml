@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "polylogue-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "litellm>=1.110.2,<2",
+    "python-dotenv>=1,<2",
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.30,<1",
+    "SQLAlchemy>=2,<3",
+    "anyio>=4,<5",
+    "cryptography>=44",
+    "python-multipart>=0.0.22",
+    "pypdf>=6",
+    "pypdfium2>=5,<6",
+    "Pillow>=11",
+    "pillow-heif>=1",
+    "PyYAML>=6,<7",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10", "pytest-asyncio>=0.24,<2", "httpx>=0.28,<1"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["docker: requires Docker and the roundtable-sandbox image"]
