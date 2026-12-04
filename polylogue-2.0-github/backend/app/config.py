@@ -58,12 +58,15 @@ class Settings:
     sandbox_max_runs_per_turn: int = 5
     sandbox_memory: str = "512m"
     tool_models: frozenset[str] = frozenset()
+    legacy_login_days: int = 30
 
     def __post_init__(self):
         if not 1 <= self.sandbox_timeout <= 60:
             raise ValueError("SANDBOX_TIMEOUT 必须为 1–60 秒")
         if min(self.sandbox_max_parallel, self.sandbox_max_runs_per_turn) < 1:
             raise ValueError("沙箱并发数和每轮次数必须至少为 1")
+        if self.legacy_login_days < 0:
+            raise ValueError("LEGACY_LOGIN_DAYS 不能为负数")
 
     @classmethod
     def load(cls):
@@ -100,4 +103,5 @@ class Settings:
             sandbox_max_runs_per_turn=int(os.getenv("SANDBOX_MAX_RUNS_PER_TURN", "5")),
             sandbox_memory=os.getenv("SANDBOX_MEMORY", "512m"),
             tool_models=frozenset(part.strip() for part in os.getenv("TOOL_MODELS", "").split(",") if part.strip()),
+            legacy_login_days=int(os.getenv("LEGACY_LOGIN_DAYS", "30")),
         )

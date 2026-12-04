@@ -1,0 +1,19 @@
+{
+  "name": "Polylogue 2.1",
+  "short_name": "Polylogue",
+  "description": "多人多 Agent 合作开发与移动工作站",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0d1017",
+  "theme_color": "#0d1017",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

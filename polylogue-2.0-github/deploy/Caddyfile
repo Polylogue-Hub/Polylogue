@@ -8,14 +8,11 @@
 			profile shortlived
 		}
 	}
+	# 可选门禁：只有 .env 同时设置了 GATEWAY_USER 与 GATEWAY_HASH 时才启用
+	# （由 deploy/caddy-entrypoint.sh 在启动时写入 /etc/caddy/gateway.caddy，
+	#  默认不设置，即直接用 Polylogue 自己的账号登录，无需再输网关密码）。
+	import /etc/caddy/gateway.caddy
 	route {
-		@need_gateway_auth {
-			not header_regexp Cookie "(^|;\s*)pgw={$GATEWAY_TOKEN}(;|$)"
-		}
-		basic_auth @need_gateway_auth {
-			{$GATEWAY_USER} {$GATEWAY_HASH}
-		}
-		header @need_gateway_auth +Set-Cookie "pgw={$GATEWAY_TOKEN}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax"
 		@uploads {
 			method POST
 			path /api/sessions/*/files /api/extensions/upload

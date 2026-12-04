@@ -1,4 +1,4 @@
-import { USE_MOCK } from './index'
+import { USE_MOCK } from './config'
 import { apiUrl } from './client'
 import type { User } from './types'
 

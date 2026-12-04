@@ -20,6 +20,10 @@ PRESETS = [
     ("anthropic", "official", "Anthropic", "https://api.anthropic.com/v1", ["claude-sonnet-4-5", "claude-opus-4-5"]),
     ("gemini", "official", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", ["gemini-2.5-pro", "gemini-2.5-flash"]),
     ("deepseek", "official", "DeepSeek", "https://api.deepseek.com/v1", ["deepseek-chat", "deepseek-reasoner"]),
+    ("zhipu", "official", "智谱 GLM（Z.ai）", "https://api.z.ai/api/paas/v4", ["glm-5.4"]),
+    ("moonshot", "official", "Kimi（Moonshot）", "https://api.moonshot.ai/v1", ["kimi-k3.1-pro"]),
+    ("dashscope", "official", "通义千问（Model Studio 国际站）", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+     ["qwen4-max", "qwen-plus"]),
     ("apikey_fan", "apikey_fan", "APIKEY.FAN", "https://api.apikey.fan/v1", ["gpt-6.2-sol"]),
     ("compatible", "compatible", "自定义兼容 API", None, []),
 ]

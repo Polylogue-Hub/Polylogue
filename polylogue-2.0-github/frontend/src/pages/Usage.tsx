@@ -14,6 +14,9 @@ const PROVIDER_META: Record<string, { label: string; color: string }> = {
   openai: { label: 'OpenAI', color: '#2f8f6f' },
   gemini: { label: 'Google', color: '#4a73d9' },
   deepseek: { label: 'DeepSeek', color: '#5b5ee0' },
+  zhipu: { label: '智谱 GLM', color: '#3d6fe0' },
+  moonshot: { label: 'Kimi', color: '#5d6b82' },
+  dashscope: { label: '通义千问', color: '#7a52c7' },
   apikey_fan: { label: '中转站', color: '#7a52c7' },
   compatible: { label: '兼容 API', color: '#0e8a9a' },
 }

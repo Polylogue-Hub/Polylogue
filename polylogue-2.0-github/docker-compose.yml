@@ -32,9 +32,10 @@ services:
         condition: service_healthy
     environment:
       SITE_HOST: ${SITE_HOST:?set SITE_HOST in .env}
-      GATEWAY_USER: ${GATEWAY_USER:?set GATEWAY_USER in .env}
-      GATEWAY_HASH: ${GATEWAY_HASH:?set GATEWAY_HASH in .env}
-      GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN in .env}
+      # 可选门禁：两项都留空则跳过网关密码，直接进入 Polylogue 登录页
+      GATEWAY_USER: ${GATEWAY_USER:-}
+      GATEWAY_HASH: ${GATEWAY_HASH:-}
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:-}
     ports:
       - "80:80"
       - "443:443"

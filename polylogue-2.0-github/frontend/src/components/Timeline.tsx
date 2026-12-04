@@ -43,7 +43,7 @@ export interface Lookup {
   agent(id: string): SessionAgent | undefined
   file(id: string): SessionFile | undefined
   task(id: string): Task | undefined
-  person(id: string): { name: string; short: string; color: string; role?: 'owner' | 'member' } | undefined
+  person(id: string): { name: string; short: string; color: string; role?: 'owner' | 'admin' | 'member' } | undefined
 }
 
 interface CardProps {

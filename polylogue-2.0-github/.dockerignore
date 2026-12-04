@@ -2,6 +2,7 @@
 !deploy
 !deploy/Dockerfile
 !deploy/Caddyfile
+!deploy/caddy-entrypoint.sh
 !frontend
 !frontend/dist
 !frontend/dist/**

@@ -1,28 +1,115 @@
 import type { Lobby, SessionMemory, SessionPhase, SessionPolicy } from './v12'
 
+export type UserRole = 'owner' | 'admin' | 'member'
+export type InviteStatus = 'active' | 'exhausted' | 'expired' | 'revoked'
+
+export interface InviteUse {
+  user_id: string
+  username?: string | null
+  name: string
+  used_at: string
+}
+
 export interface Invite {
   code: string
   note: string
+  created_by?: string | null
+  created_by_name?: string | null
   created_at: string
-  /** null = 永久有效 */
+  /** null = 长期有效 */
   expires_at: string | null
-  used_by: string | null
+  /** null = 不限次数 */
+  max_uses: number | null
+  used_count: number
+  remaining_uses: number | null
+  uses: InviteUse[]
+  status: InviteStatus
+  revoked_at?: string | null
+  revoked_by?: string | null
+  revoked_by_name?: string | null
+  used_by?: string | null
 }
 export type InviteTtl = number | null
+
+export interface AuthSession {
+  id: string
+  device_name: string
+  ip: string
+  created_at: string
+  last_active_at: string
+  expires_at: string
+  current: boolean
+}
+
+export interface AdminCodeInfo {
+  code: string
+  used: boolean
+}
+
+export interface ResetCodeResult {
+  code: string
+  user_id: string
+  username?: string | null
+  expires_at: string
+}
+
+export interface OwnerTransferPending {
+  from_user_id: string
+  from_user_name: string
+  to_user_id: string
+  to_user_name: string
+  created_at: string
+  expires_at: string
+}
+
+export interface TeamBudgets {
+  team_budget_cny: number | null
+  per_user_limit_cny: number | null
+}
+
+export interface GlobalSettings {
+  default_model: string
+  egress_whitelist: string[]
+  compliance_strict: boolean
+  high_cost_modes_enabled: boolean
+}
+
+export interface AuditLogItem {
+  id: string
+  at: string
+  actor_id: string
+  actor_name: string
+  actor_role: string
+  action: string
+  target_type: string
+  target_id: string
+  ip: string
+  device_name: string
+  detail: Record<string, unknown>
+}
 
 export type Mode = 'round' | 'pipe' | 'cross' | 'debate'
 export type ApprovalMode = 'none' | 'risky_and_push' | 'every_command'
 export type BranchStatus = 'active' | 'review' | 'merged'
 export type WorktreeStatus = 'coding' | 'review' | 'idle' | 'merged' | 'rejected'
 export type ApprovalDecision = 'approve' | 'reject' | 'once'
+export type ApprovalKind = 'git_merge' | 'git_push' | 'delete' | 'budget_increase' | 'shell_command' | 'file_edit' | 'other'
 
 export interface User {
   id: string
+  username: string | null
   name: string
   short: string
   color: string
+  role: UserRole
   is_admin: boolean
+  disabled?: boolean
+  needs_migration?: boolean
   monthly_limit_cny: number | null
+  passkeys?: unknown[]
+  created_at?: string
+  updated_at?: string
+  month_cost_cny?: number
 }
 
 export interface AiMember {
@@ -256,10 +343,12 @@ export type ServerEvent =
 export class ApiError extends Error {
   status: number
   code: string
-  constructor(status: number, code: string, message: string) {
+  detail?: Record<string, unknown>
+  constructor(status: number, code: string, message: string, detail?: Record<string, unknown>) {
     super(message)
     this.status = status
     this.code = code
+    this.detail = detail
   }
 }
 
@@ -419,6 +508,9 @@ export interface SessionSummary {
   branch_count?: number
   worktree_count?: number
   pending_approvals?: number
+  server_repo_configured?: boolean
+  test_command?: string
+  push_enabled?: boolean
 }
 
 export interface Session extends SessionSummary {
@@ -450,6 +542,16 @@ export interface TaskBranch {
   updated_at: string
 }
 
+export interface WorktreeIntentAlert {
+  peer_worktree_id: string
+  peer_branch: string
+  change_ref: string
+  use_ref: string
+  role: 'changer' | 'consumer'
+  summary: string
+  detected_at: string
+}
+
 export interface WorktreeItem {
   id: string
   session_id: string
@@ -472,8 +574,150 @@ export interface WorktreeItem {
   review_note?: string | null
   merged_by_name?: string | null
   rejected_by_name?: string | null
+  source?: 'verified' | 'manual' | null
+  tested_sha?: string | null
+  merged_sha?: string | null
+  last_run_id?: string | null
+  last_head_sha?: string | null
+  last_base_sha?: string | null
+  tested_without_suite?: boolean
+  publish_result?: 'merged' | 'already_merged' | null
+  merged_at?: string | null
+  intent_uses?: string[]
+  intent_changes?: string[]
+  intent_alerts?: WorktreeIntentAlert[]
   created_at: string
   updated_at: string
+}
+
+export interface TestRun {
+  id: string
+  session_id: string
+  worktree_id: string
+  target_ref: string
+  source_ref: string
+  base_sha: string
+  head_sha: string
+  candidate_sha: string | null
+  recipe: string
+  verdict: 'passed' | 'failed' | 'conflict'
+  detail: string
+  tested_without_suite: boolean
+  created_by: string
+  created_at: string
+}
+
+export interface ComboCaseResult {
+  verdict: 'passed' | 'failed' | 'conflict'
+  candidate_sha: string | null
+  output: string
+}
+
+export interface ComboConflictMatch {
+  changer_id: string
+  changer_branch: string
+  user_id_wt: string
+  user_branch: string
+  change_ref: string
+  use_ref: string
+}
+
+export interface ComboRun {
+  id: string
+  session_id: string
+  worktree_a_id: string
+  worktree_a_branch: string
+  worktree_b_id: string
+  worktree_b_branch: string
+  base_branch: string
+  base_sha: string
+  head_a_sha: string
+  head_b_sha: string
+  matches: ComboConflictMatch[]
+  combinations: {
+    baseline: ComboCaseResult
+    only_a: ComboCaseResult
+    only_b: ComboCaseResult
+    both: ComboCaseResult
+  }
+  interaction_failure: boolean
+  reproducible_failure: string
+  advisory_note: string
+  created_by: string
+  created_at: string
+}
+
+export type PrivateVerifyStatus =
+  | 'pending_approval'
+  | 'waiting_for_owner_online'
+  | 'queued'
+  | 'claimed'
+  | 'completed'
+  | 'rejected'
+  | 'expired'
+  | 'revoked'
+  | 'stale_ignored'
+
+export interface PrivateVerifyResult {
+  case_id: string
+  passed: boolean
+  sanitized_summary: string
+  commit_sha: string
+}
+
+export interface PrivateVerification {
+  id: string
+  op: 'verify'
+  session_id: string
+  worktree_id?: string | null
+  requester_id: string
+  requester_name: string
+  owner_id: string
+  owner_name: string
+  link_id?: string | null
+  candidate_sha: string
+  test_suite_name: string
+  budget_limit_cny: number
+  status: PrivateVerifyStatus
+  result: PrivateVerifyResult | null
+  stale_ignored: boolean
+  decision_note?: string | null
+  created_at: string
+  expires_at: string
+  approved_at?: string | null
+  claimed_at?: string | null
+  completed_at?: string | null
+  revoked_at?: string | null
+  updated_at: string
+}
+
+export interface ReviewStaleReason {
+  from_sha: string
+  to_sha: string
+  diff_range: string
+  changed_files: string[]
+  matched_apis: { change: string; depends: string }[]
+  detected_at: string
+}
+
+export interface ReviewConclusion {
+  id: string
+  session_id: string
+  worktree_id?: string | null
+  owner_id: string
+  owner_name: string
+  text: string
+  depends_files: string[]
+  depends_apis: string[]
+  test_case_id?: string | null
+  verified_sha: string
+  status: 'valid' | 'needs_review'
+  stale_reasons: ReviewStaleReason[]
+  created_by: string
+  created_at: string
+  updated_at: string
+  reconfirmed_at?: string | null
+  reconfirm_note?: string | null
 }
 
 export interface ApprovalItem {
@@ -481,14 +725,17 @@ export interface ApprovalItem {
   session_id: string
   branch_id?: string | null
   task_id?: string | null
+  worktree_id?: string | null
+  run_id?: string | null
   agent_id?: string | null
   agent_name: string
   agent_color?: string
   owner_id: string
   owner_name: string
   node_name?: string
-  kind: 'git_push' | 'shell_command' | 'file_edit' | 'other'
+  kind: ApprovalKind
   risk: 'low' | 'medium' | 'high'
+  require_reauth?: boolean
   title: string
   command: string
   detail?: string
@@ -497,6 +744,8 @@ export interface ApprovalItem {
   requested_by: string
   decided_by?: string | null
   decided_by_name?: string | null
+  decided_device?: string | null
+  decided_session_id?: string | null
   decision_note?: string | null
   created_at: string
   decided_at?: string | null
@@ -570,6 +819,7 @@ export interface Post {
   agent_ids: string[]
   attachments: AttachmentRoute[]
   handoff_task_id: string | null
+  client_id?: string | null
 }
 
 export type TaskStatus = 'waiting' | 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
@@ -602,12 +852,27 @@ export interface Task {
 }
 
 export interface PostInput {
+  expected_author_id?: string
   content: string
   flow: Flow
   agent_ids: string[]
   attachments: AttachmentRoute[]
   handoff_task_id?: string
   branch_id?: string | null
+  client_id?: string
+}
+
+export interface ApprovalSyncedEvent {
+  type: 'approval_synced'
+  session_id: string
+  approval_id: string
+  status: 'approved' | 'rejected' | 'once'
+  decision: ApprovalDecision
+  decided_by: string
+  decided_by_name: string
+  decided_device: string
+  decided_at: string
+  message: string
 }
 
 export type SessionEvent =
@@ -634,8 +899,31 @@ export type SessionEvent =
   | { type: 'branches'; active_branch_id: string | null; branches: TaskBranch[] }
   | { type: 'worktree'; worktree: WorktreeItem }
   | { type: 'approval'; approval: ApprovalItem }
+  | ApprovalSyncedEvent
+  | { type: 'test_run'; test_run: TestRun }
+  | { type: 'intent_conflict'; session_id: string; conflicts: { worktree_a_id: string; worktree_b_id: string; matches: ComboConflictMatch[] }[] }
+  | { type: 'combo_verification'; combo_run: ComboRun }
+  | { type: 'private_verify_requested'; verification: PrivateVerification }
+  | { type: 'private_verify_updated'; verification: PrivateVerification }
+  | { type: 'private_verify_completed'; verification: PrivateVerification }
+  | { type: 'review_conclusion'; conclusion: ReviewConclusion }
+  | { type: 'review_stale'; session_id: string; conclusion: ReviewConclusion; reason: ReviewStaleReason }
+  | { type: 'reviews_updated'; stale_ids: string[]; conclusions: ReviewConclusion[] }
   | { type: 'room_event'; event: RoomEventItem }
   | { type: 'error'; code: string; message: string }
+
+export type UserEvent =
+  | { type: 'hello'; user: User }
+  | { type: 'role_changed'; user_id: string; old_role: UserRole; new_role: UserRole; close_admin_ui: boolean }
+  | { type: 'admin_notice'; action: string; actor_id: string; actor_name: string; target_id: string; target_name: string; old_role: UserRole; new_role: UserRole }
+  | { type: 'owner_transfer_pending'; transfer: OwnerTransferPending }
+  | { type: 'approval_requested'; session_id: string; approval: ApprovalItem }
+  | ApprovalSyncedEvent
+  | { type: 'private_verify_requested'; verification: PrivateVerification }
+  | { type: 'private_verify_updated'; verification: PrivateVerification }
+  | { type: 'private_verify_completed'; verification: PrivateVerification }
+  | { type: 'review_stale'; session_id: string; conclusion: ReviewConclusion; reason: ReviewStaleReason }
+  | { type: 'intent_conflict'; session_id: string; conflicts: { worktree_a_id: string; worktree_b_id: string; matches: ComboConflictMatch[] }[] }
 
 /* ---------- 高级设置 ---------- */
 
@@ -645,4 +933,13 @@ export interface UserPreferences {
   session_targets: Record<string, string[]>
 }
 
-export type UserDirectoryEntry = Pick<User, 'id' | 'name' | 'short' | 'color'>
+export interface UserDirectoryEntry {
+  id: string
+  username?: string | null
+  name: string
+  short: string
+  color: string
+  role?: UserRole
+  disabled?: boolean
+  monthly_limit_cny?: number | null
+}

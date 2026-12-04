@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEve
 import { ws, type AttachmentRoute, type Flow, type SessionAgent, type SessionFile, type Task } from '../api'
 import { ACCEPT, fileBlockReason } from '../api/fileKinds'
 import { MODE_FIT } from '../labels'
+import { useSession } from '../state/session'
+import { sendWithOutbox } from '../state/outbox'
 import { useToast } from '../state/toast'
 import { useWorkspace } from '../state/workspace'
 import { Avatar } from './Avatar'
@@ -50,6 +52,7 @@ export function WorkComposer({
   sessionId, branchId, agents, files, team, disabled, budgetExceeded,
   attached, setAttached, relay, relayAgentName, onClearRelay, onSent, autoReply,
 }: Props) {
+  const { user } = useSession()
   const toast = useToast()
   const { prefs, updatePrefs } = useWorkspace()
   const active = agents.filter((a) => a.state === 'active')
@@ -173,15 +176,24 @@ export function WorkComposer({
       .filter((r) => free || r.agent_ids.length)
     setBusy(true)
     try {
-      await ws.post(sessionId, { content: text.trim(), flow, agent_ids: targets, attachments, handoff_task_id: relay?.id, branch_id: branchId ?? undefined })
+      if (!user) return
+      const res = await sendWithOutbox(sessionId, user.id, {
+        content: text.trim(),
+        flow,
+        agent_ids: targets,
+        attachments,
+        handoff_task_id: relay?.id,
+        branch_id: branchId ?? undefined,
+      })
       setText('')
       setAttached([])
       setRoutes({})
       onClearRelay()
       if (ref.current) ref.current.style.height = 'auto'
       onSent?.()
-    } catch (e) { toast((e as Error).message) }
-    finally { setBusy(false) }
+      if (res.status === 'queued') toast('当前离线，消息已存入发件箱，联网后将自动补发')
+      else if (res.status === 'failed' && res.error) toast(res.error)
+    } finally { setBusy(false) }
   }
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {

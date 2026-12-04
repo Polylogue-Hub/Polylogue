@@ -157,8 +157,35 @@ function reducer(s: Bench, e: SessionEvent | { type: 'reset' }): Bench {
       if (existing && existing.status !== 'pending' && e.approval.status === 'pending') return s
       return { ...s, approvals: upsert(s.approvals, e.approval) }
     }
+    case 'approval_synced':
+      return {
+        ...s,
+        approvals: s.approvals.map((item) =>
+          item.id === e.approval_id
+            ? {
+                ...item,
+                status: e.status,
+                decision: e.decision,
+                decided_by: e.decided_by,
+                decided_by_name: e.decided_by_name,
+                decided_device: e.decided_device,
+                decided_at: e.decided_at,
+              }
+            : item,
+        ),
+      }
     case 'room_event': return { ...s, events: upsert(s.events, e.event).slice(-60) }
-    case 'error': return s
+    case 'error':
+    case 'test_run':
+    case 'intent_conflict':
+    case 'combo_verification':
+    case 'private_verify_requested':
+    case 'private_verify_updated':
+    case 'private_verify_completed':
+    case 'review_conclusion':
+    case 'review_stale':
+    case 'reviews_updated':
+      return s
   }
 }
 

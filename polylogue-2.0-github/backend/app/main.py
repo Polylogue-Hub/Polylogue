@@ -8,11 +8,22 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from .api import api
-from .auth import ApiError, InviteAttempts, effective_scheme, new_user, same_origin
+from .api import _issue_pass_cookies, api
+from .auth import (
+    COOKIE,
+    ApiError,
+    InviteAttempts,
+    LoginRateLimiter,
+    effective_scheme,
+    migrate_auth_data,
+    new_user,
+    same_origin,
+)
 from .config import Settings
 from .db import Store
 from .links import links
+from .private_verify import private_verify
+from .review_conclusions import reviews_router
 from .workbench_api import wb
 from .workbench_state import Workbench
 
@@ -23,6 +34,7 @@ def create_app(settings: Settings | None = None):
         state = app.state
         state.settings = settings or Settings.load()
         state.invite_attempts = InviteAttempts()
+        state.login_limiter = LoginRateLimiter()
         settings_now = state.settings
         db = state.db = Store(settings_now.database)
         temporary = None
@@ -39,10 +51,12 @@ def create_app(settings: Settings | None = None):
             if settings_now.fake and not db.get("settings", "fake_seeded"):
                 with db.transaction():
                     if not db.list("users"):
-                        user = new_user("管理员", admin=True, monthly_limit=settings_now.monthly_user_limit)
+                        user = new_user("管理员", role="owner", monthly_limit=settings_now.monthly_user_limit,
+                                        needs_migration=True)
                         db.put("users", user["id"], user)
                         db.put("settings", "seed_admin", user["id"])
                     db.put("settings", "fake_seeded", True)
+            migrate_auth_data(db, settings_now)
             yield
         finally:
             if workbench is not None:
@@ -65,12 +79,14 @@ def create_app(settings: Settings | None = None):
             response = failure(403, "invalid_origin", "请求来源与当前站点不一致")
         else:
             response = await call_next(request)
+        if getattr(request.state, "session", None) and "set-cookie" not in response.headers:
+            _issue_pass_cookies(request, response, request.cookies.get(COOKIE))
         response.headers["Cache-Control"] = "private, no-store"
         return response
 
     @app.exception_handler(ApiError)
     async def api_error(_request: Request, exc: ApiError):
-        return failure(exc.status, exc.code, exc.message)
+        return failure(exc.status, exc.code, exc.message, exc.detail)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, _exc: RequestValidationError):
@@ -90,12 +106,17 @@ def create_app(settings: Settings | None = None):
 
     app.include_router(api)
     app.include_router(links)
+    app.include_router(private_verify)
+    app.include_router(reviews_router)
     app.include_router(wb)
     return app
 
 
-def failure(status, code, message):
-    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
+def failure(status, code, message, detail=None):
+    payload = {"code": code, "message": message}
+    if detail is not None:
+        payload["detail"] = detail
+    return JSONResponse(status_code=status, content={"error": payload})
 
 
 app = create_app()

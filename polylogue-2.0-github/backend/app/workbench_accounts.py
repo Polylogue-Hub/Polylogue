@@ -17,6 +17,8 @@ PROVIDERS = {
     "deepseek": ("DeepSeek", "https://platform.deepseek.com/"),
     "gemini": ("Google Gemini", "https://console.cloud.google.com/billing"),
     "dashscope": ("通义千问", "https://bailian.console.aliyun.com/"),
+    "zhipu": ("智谱 GLM", "https://z.ai/"),
+    "moonshot": ("Kimi", "https://platform.kimi.ai/"),
 }
 
 

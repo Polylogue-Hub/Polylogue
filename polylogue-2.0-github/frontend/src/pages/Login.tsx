@@ -1,49 +1,88 @@
-import { useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react'
-import { Navigate, useLocation, useNavigate } from 'react-router-dom'
-import { api, USE_MOCK } from '../api'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { api, ApiError, USE_MOCK } from '../api'
+import { CodeBox } from '../components/CodeBox'
 import { BrandMark, Icon } from '../components/Icon'
+import { PasswordField } from '../components/PasswordField'
 import { useSession } from '../state/session'
 
 export function LoginPage() {
   const { user, setUser } = useSession()
   const nav = useNavigate()
   const { search } = useLocation()
-  const [code, setCode] = useState<string[]>(Array(6).fill(''))
-  const [name, setName] = useState('')
+  const [mode, setMode] = useState<'password' | 'legacy'>('password')
+
+  // 用户名 + 密码
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+
+  // 老用户迁移过渡期登录
+  const [legacyCode, setLegacyCode] = useState('')
+  const [legacyName, setLegacyName] = useState('')
+  const [legacyClosed, setLegacyClosed] = useState(false)
+
   const [error, setError] = useState('')
+  const [retryAfter, setRetryAfter] = useState(0)
   const [busy, setBusy] = useState(false)
-  const boxes = useRef<(HTMLInputElement | null)[]>([])
 
-  if (user) return <Navigate to={{ pathname: '/', search }} replace />
+  useEffect(() => {
+    if (retryAfter <= 0) return
+    const t = setInterval(() => setRetryAfter((s) => (s > 1 ? s - 1 : 0)), 1000)
+    return () => clearInterval(t)
+  }, [retryAfter])
 
-  const setAt = (i: number, v: string) => {
-    const ch = v.replace(/[^0-9a-z]/gi, '').slice(-1).toUpperCase()
-    setCode((c) => c.map((x, j) => (j === i ? ch : x)))
-    if (ch && i < 5) boxes.current[i + 1]?.focus()
+  if (user) {
+    if (user.needs_migration) return <Navigate to="/migrate" replace />
+    return <Navigate to={{ pathname: '/', search }} replace />
   }
-  const onKey = (i: number, e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace' && !code[i] && i > 0) boxes.current[i - 1]?.focus()
-  }
-  const onPaste = (e: ClipboardEvent<HTMLInputElement>) => {
-    const t = e.clipboardData.getData('text').replace(/[^0-9a-z]/gi, '').toUpperCase().slice(0, 6)
-    if (!t) return
+
+  async function submitPassword(e: FormEvent) {
     e.preventDefault()
-    setCode(Array.from({ length: 6 }, (_, i) => t[i] ?? ''))
-    boxes.current[Math.min(t.length, 5)]?.focus()
-  }
-
-  async function submit(e: FormEvent) {
-    e.preventDefault()
-    const c = code.join('')
-    if (c.length !== 6) return setError('邀请码是 6 位')
-    if (!name.trim()) return setError('填写你在团队中的昵称')
+    if (!username.trim() || !password) return setError('请输入用户名和密码')
+    if (retryAfter > 0) return
     setBusy(true)
     setError('')
     try {
-      setUser(await api.login(c, name.trim()))
-      nav({ pathname: '/', search })
+      const u = await api.loginPassword(username.trim(), password)
+      setUser(u)
+      nav(u.needs_migration ? '/migrate' : { pathname: '/', search }, { replace: true })
     } catch (err) {
-      setError((err as Error).message)
+      if (err instanceof ApiError) {
+        if (err.code === 'login_rate_limited') {
+          const sec = Number(err.detail?.retry_after ?? 30)
+          setRetryAfter(Number.isFinite(sec) && sec > 0 ? Math.ceil(sec) : 30)
+          setError('登录尝试过于频繁，等待时间会随失败次数增加，但不会永久锁定。')
+        } else if (err.code === 'invalid_credentials') {
+          setError('用户名或密码错误')
+        } else {
+          setError(err.message)
+        }
+      } else {
+        setError((err as Error).message || '网络异常，请检查连接后重试')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submitLegacy(e: FormEvent) {
+    e.preventDefault()
+    const clean = legacyCode.replace(/[^0-9a-z]/gi, '').toUpperCase()
+    if (clean.length < 6) return setError('请输入旧版 6 位邀请码')
+    if (!legacyName.trim()) return setError('请填写原来使用的昵称')
+    setBusy(true)
+    setError('')
+    try {
+      const u = await api.loginLegacy(clean, legacyName.trim())
+      setUser(u)
+      nav(u.needs_migration ? '/migrate' : { pathname: '/', search }, { replace: true })
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'legacy_login_closed') {
+        setLegacyClosed(true)
+        setError('旧登录方式过渡期已结束，请联系管理员生成一次性重置码。')
+      } else {
+        setError((err as Error).message || '老账号验证失败')
+      }
     } finally {
       setBusy(false)
     }
@@ -58,42 +97,174 @@ export function LoginPage() {
             <span className="branch-pill mono"><Icon name="branch" size={12} />acme/pay-gateway · main</span>
           </div>
           <div className="ls-flow">
-            <div className="ls-step done"><span className="ag-box" style={{ background: '#c9744a' }}>C</span><div><b>Claude Opus</b><small>架构规划 · @委托子任务</small></div></div>
-            <div className="ls-step active"><span className="ag-box" style={{ background: '#2f8f6f' }}>X</span><div><b>Codex</b><small>独立 Worktree 编码 · +128 −31</small></div></div>
-            <div className="ls-step"><span className="ag-box" style={{ background: '#4a73d9' }}>G</span><div><b>Gemini 2.5 Pro</b><small>交叉验证审查 · 写入共享记忆</small></div></div>
+            <div className="ls-step done"><span className="ag-box" style={{ background: '#c9744a' }}>C</span><div><b>Claude Opus</b><small>真实合并验证 · 绑定测试记录 #run_901</small></div></div>
+            <div className="ls-step active"><span className="ag-box" style={{ background: '#2f8f6f' }}>X</span><div><b>Codex</b><small>接口意图声明 · 四组合冲突前置检测</small></div></div>
+            <div className="ls-step"><span className="ag-box" style={{ background: '#4a73d9' }}>G</span><div><b>Gemini 2.5 Pro</b><small>审阅结论追踪 · 变更自动标待复核</small></div></div>
           </div>
           <div className="ls-foot">
-            <span><Icon name="shield" size={13} />危险命令与 Git Push 审批闸门</span>
-            <span><Icon name="bolt" size={13} />费用归属透明</span>
+            <span><Icon name="shield" size={13} />账号级跨设备审批与当场验证</span>
+            <span><Icon name="bolt" size={13} />手机 / 平板 / 电脑全端协同</span>
           </div>
         </div>
-        <p className="caption">从「一个人和 AI 聊天」到「一支混编团队在同一个仓库里开发」：人类与各自 Agent 共处同一时间线、独立 Worktree 隔离改动、共享架构记忆。</p>
+        <p className="caption">
+          账号与邀请码解耦：随时在电脑、手机、平板用自己的用户名和密码登录，多设备会话独立管理，审批进度实时同步。
+        </p>
       </div>
-      <form className="login-form" onSubmit={submit}>
-        <BrandMark size={44} />
-        <div>
-          <h1>Polylogue</h1>
-          <p className="lede" style={{ marginTop: 10 }}>多人多 Agent 合作开发工作台。使用团队邀请码登录，带上你的 Agent 加入协作房间。</p>
-        </div>
-        <div className="field">
-          <label htmlFor="c0">团队邀请码</label>
-          <div className="code-boxes">
-            {code.map((v, i) => (
-              <input key={i} id={`c${i}`} ref={(el) => { boxes.current[i] = el }} value={v} maxLength={2} inputMode="text" autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="off"
-                aria-label={`邀请码第 ${i + 1} 位`} onChange={(e) => setAt(i, e.target.value)} onKeyDown={(e) => onKey(i, e)} onPaste={onPaste} />
-            ))}
+
+      <div className="login-form">
+        <div className="row" style={{ gap: 12 }}>
+          <BrandMark size={40} />
+          <div>
+            <h1 style={{ fontSize: '1.5rem' }}>登录 Polylogue</h1>
+            <p className="faint" style={{ fontSize: 13 }}>多人多 Agent 合作开发工作台</p>
           </div>
         </div>
-        <div className="field" style={{ maxWidth: 320 }}>
-          <label htmlFor="nick">你的团队昵称</label>
-          <input className="input" id="nick" value={name} onChange={(e) => setName(e.target.value)} autoComplete="nickname" placeholder="例如：林" />
-        </div>
-        {error && <div className="error-text" role="alert">{error}</div>}
-        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button className="btn btn-pri btn-lg" type="submit" disabled={busy}>{busy ? '进入工作台…' : '登录工作台'}</button>
-          <span className="hint">{USE_MOCK ? '演示模式：任意 6 位邀请码即可进入。' : '同一邀请码与昵称可在电脑、手机、平板多端登录，已配置的模型自动随账号同步。'}</span>
-        </div>
-      </form>
+
+        {mode === 'password' ? (
+          <form className="auth-stack" onSubmit={submitPassword} noValidate>
+            <div className="field">
+              <label htmlFor="login-username">用户名</label>
+              <input
+                id="login-username"
+                className="input"
+                type="text"
+                value={username}
+                onChange={(e) => { setUsername(e.target.value); if (error) setError('') }}
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="例如：lin"
+                aria-invalid={Boolean(error) || undefined}
+                disabled={busy}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="login-password">密码</label>
+              <PasswordField
+                id="login-password"
+                value={password}
+                onChange={(v) => { setPassword(v); if (error) setError('') }}
+                autoComplete="current-password"
+                placeholder="输入登录密码"
+                error={Boolean(error)}
+                disabled={busy}
+              />
+            </div>
+
+            {error && (
+              <div className="auth-alert bad" role="alert">
+                <Icon name="warn" size={15} />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <button className="btn btn-pri btn-lg block" type="submit" disabled={busy || retryAfter > 0}>
+              {busy ? '正在登录…' : retryAfter > 0 ? `${retryAfter} 秒后可重试` : '登录'}
+            </button>
+
+            <button type="button" className="btn btn-quiet block" disabled>
+              <Icon name="lock" size={14} />用通行密钥登录（即将支持）
+            </button>
+
+            <div className="auth-links">
+              <Link to={`/register${search}`}>用邀请码注册</Link>
+              <span className="faint">·</span>
+              <Link to="/reset-password">我有重置码</Link>
+              <span className="faint">·</span>
+              <button type="button" className="link-btn" onClick={() => { setMode('legacy'); setError('') }}>
+                老用户迁移登录
+              </button>
+            </div>
+
+            {USE_MOCK && (
+              <div className="mock-hint-box">
+                <b>演示账号（密码均为 DemoPassword1）</b>
+                <div className="row wrap" style={{ marginTop: 6 }}>
+                  {([
+                    ['lin', '主管理员'],
+                    ['azhe', '授权管理员'],
+                    ['xiaoyu', '普通成员'],
+                  ] as const).map(([u, role]) => (
+                    <button
+                      key={u}
+                      type="button"
+                      className="btn btn-quiet sm"
+                      onClick={() => { setUsername(u); setPassword('DemoPassword1'); setError('') }}
+                    >
+                      {u}（{role}）
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn btn-quiet sm"
+                    onClick={() => { setMode('legacy'); setLegacyCode('RT7K2M'); setLegacyName('老王'); setError('') }}
+                  >
+                    体验老用户迁移
+                  </button>
+                </div>
+              </div>
+            )}
+          </form>
+        ) : (
+          <form className="auth-stack" onSubmit={submitLegacy} noValidate>
+            <div className="auth-alert warn">
+              <Icon name="warn" size={15} />
+              <span>
+                {legacyClosed
+                  ? '旧登录方式过渡期已结束，请联系管理员生成重置码。'
+                  : '过渡期老账号登录：验证原邀请码和昵称后，系统将引导你设置独立的用户名与密码。'}
+              </span>
+            </div>
+
+            <div className="field">
+              <label htmlFor="legacy-code">旧版 6 位邀请码</label>
+              <CodeBox
+                id="legacy-code"
+                value={legacyCode}
+                onChange={setLegacyCode}
+                length={6}
+                groupSize={3}
+                label="旧版邀请码"
+                disabled={busy || legacyClosed}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="legacy-name">原团队昵称</label>
+              <input
+                id="legacy-name"
+                className="input"
+                value={legacyName}
+                onChange={(e) => setLegacyName(e.target.value)}
+                autoComplete="nickname"
+                placeholder="例如：老王"
+                disabled={busy || legacyClosed}
+              />
+            </div>
+
+            {error && (
+              <div className="auth-alert bad" role="alert">
+                <Icon name="warn" size={15} />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <button className="btn btn-pri btn-lg block" type="submit" disabled={busy || legacyClosed}>
+              {busy ? '验证中…' : '验证并进入账号迁移'}
+            </button>
+
+            <div className="auth-links">
+              <button type="button" className="link-btn" onClick={() => { setMode('password'); setError('') }}>
+                ← 返回用户名密码登录
+              </button>
+              <span className="faint">·</span>
+              <Link to="/reset-password">我有重置码</Link>
+            </div>
+          </form>
+        )}
+      </div>
     </section>
   )
 }

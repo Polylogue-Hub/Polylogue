@@ -26,7 +26,7 @@ COMPOSE_PROJECT='替换为实际项目名'
 (
   set -eu
   RELEASE=$(mktemp -d /tmp/polylogue-release.XXXXXX)
-  tar -xzf /tmp/polylogue-collab-server-2026-11-28.tar.gz -C "$RELEASE"
+  tar -xzf /tmp/polylogue-collab-server-2026-12-04.tar.gz -C "$RELEASE"
   bash "$RELEASE/deploy/release.sh" deploy "$PROJECT_DIR" "$COMPOSE_PROJECT"
 )
 ```
@@ -64,14 +64,37 @@ assert Path("/data/workbench/.vault-key").is_file()
 print("Backend, collaboration routes and data paths OK")
 PY
   SITE=$( "${dc[@]}" exec -T caddy printenv SITE_HOST )
-  GATEWAY=$( "${dc[@]}" exec -T caddy printenv GATEWAY_USER )
-  curl --noproxy '*' --connect-to "$SITE:443:127.0.0.1:443" \
-    --user "$GATEWAY" --fail --silent --show-error --max-time 15 \
-    --output /dev/null --write-out 'Caddy HTTPS %{http_code}\n' "https://$SITE/"
+  GATEWAY=$( "${dc[@]}" exec -T caddy printenv GATEWAY_USER 2>/dev/null || true )
+  if [ -n "$GATEWAY" ]; then   # 启用了旧门禁：需要网关账号
+    curl --noproxy '*' --connect-to "$SITE:443:127.0.0.1:443" \
+      --user "$GATEWAY" --fail --silent --show-error --max-time 15 \
+      --output /dev/null --write-out 'Caddy HTTPS %{http_code}\n' "https://$SITE/"
+  else                          # 默认不启用门禁：直接访问
+    curl --noproxy '*' --connect-to "$SITE:443:127.0.0.1:443" \
+      --fail --silent --show-error --max-time 15 \
+      --output /dev/null --write-out 'Caddy HTTPS %{http_code}\n' "https://$SITE/"
+  fi
+  "${dc[@]}" logs --tail=5 caddy | grep -E 'gateway: (disabled|basic auth enabled)' || true
 )
 ```
 
-`curl` 会提示输入既有的站点网关密码。最后用浏览器登录 Polylogue，确认已有会话能打开，新建测试会话，并在联通节点执行一次经批准的测试任务。
+未启用门禁时最后一行会打印 `gateway: disabled`，`curl` 不再要求输入网关密码。最后用浏览器登录 Polylogue，确认已有会话能打开，新建测试会话，并在联通节点执行一次经批准的测试任务。
+
+## 3.1 本次版本（v9 第一阶段）升级说明
+
+0. **网关门禁改为可选（默认关闭）。** 以前访问站点要先输一组 Caddy 网关账号密码。现在默认不再需要：`.env` 里的 `GATEWAY_USER`、`GATEWAY_HASH`、`GATEWAY_TOKEN` 留空即可，启动后 Caddy 日志会打印 `gateway: disabled`。登录由 Polylogue 自己的账号体系负责（邀请码注册、用户名 + 密码登录、限速与审计）。需要额外一层访问控制时，把这三项填上即可恢复旧门禁——门禁只是多一层访问控制，不是登录方式。升级时旧的 `.env` 里如果还留着这三项，会被继续启用；想省去这一步就把它们清空。
+
+1. **数据库自动迁移。** 后端启动时自动建 `audit_logs`、`test_runs` 两张新表，并把旧用户换算为角色：原管理员成为“主管理员”，其余旧管理员转为“授权管理员”，其他人是普通成员。幂等，可重复启动。升级前请确认第 3 步的备份已完成。
+2. **登录方式变了。** 新成员用邀请码在网页注册时自定用户名和密码；此后在任何设备都用用户名 + 密码登录。**老账号**仍可用原来的“名字 + 邀请码”登录，登录后会被要求设置用户名和密码；过渡期默认 30 天，由 `deploy/backend.env` 的 `LEGACY_LOGIN_DAYS` 控制，设为 `0` 立即关闭。
+3. **初始管理员码可更换。** 主管理员可在“设置 → 邀请码管理”里查看并更换初始管理员码（`deploy/backend.env` 的 `ADMIN_INVITE_CODE` 仍作为部署默认值）。
+4. **主管理员自救。** 主管理员忘记密码或丢了设备时，在服务器上运行：
+   ```bash
+   docker compose -p "$COMPOSE_PROJECT" -f docker-compose.yml --env-file .env      exec -T backend python -m app.cli reset-owner
+   ```
+   会打印一次性重置码（24 小时内有效，用后作废），并写入审计。这是唯一不经过网页的管理员恢复通道。
+5. **新增环境变量。** `deploy/backend.env` 增加 `LEGACY_LOGIN_DAYS=30`；`ADMIN_INVITE_CODE` 建议改用 10 位。
+6. **合并语义变化。** 配置了服务器端镜像仓库的房间，“合并”会先在临时工作副本中真实合并并运行房间配置的测试命令，通过后由服务端原子推送到主分支；未配置的房间保留原“手工登记”方式并在界面标注。服务器端仓库需要能对远端执行 push 的凭证；没有凭证时合并会明确报错且不改变状态。
+7. **本轮未包含。** 通行密钥（界面显示“即将支持”）、Web Push 推送、房间事件补拉。
 
 ## 回滚
 
