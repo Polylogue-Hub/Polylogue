@@ -10,7 +10,7 @@
 [![Backend](https://img.shields.io/badge/backend-FastAPI%20%2B%20SQLite-009688.svg)](backend)
 [![Frontend](https://img.shields.io/badge/frontend-React%2019%20%2B%20Vite%207-61dafb.svg)](frontend)
 [![Desktop](https://img.shields.io/badge/desktop-Windows%20WebView2-0078d4.svg)](desktop)
-[![Tests](https://img.shields.io/badge/tests-50%20backend%20%7C%203%20node%20%7C%202%20frontend-brightgreen.svg)](backend/tests)
+[![Tests](https://img.shields.io/badge/tests-51%20backend%20%7C%203%20node%20%7C%202%20frontend-brightgreen.svg)](backend/tests)
 [![PWA](https://img.shields.io/badge/mobile-PWA%20ready-5a0fc8.svg)](frontend/public/manifest.webmanifest)
 
 [简体中文](README.md) · [English](README.en.md)
@@ -46,7 +46,8 @@ Polylogue 把这个过程做成一个房间：
 | 🧠 | **共享记忆与结论过期** | 房间级架构约定、已确认决策；依赖变化时把旧结论标为"待复核" |
 | 👥 | **账号与两级管理员** | 用户名 + 密码登录、多设备会话、邀请码注册、主管理员 / 授权管理员权限矩阵、审计日志 |
 | 📱 | **移动端轻量工作站** | PWA 安装、三档断点、底部导航、44px 触控目标、离线草稿箱 |
-| 🔌 | **本地联通节点** | `node/agent.py` 零三方依赖，密钥脱敏、权限隔离、隔离容器执行 |
+| 🐾 | **小波助手 Polly & Agent 地图** | 全局悬浮小助手（四态形象、内置 2.1 知识库、快捷操作与会议记录）+ `/agent-map` 设备节点/能力卡/合并队列与 2.2 路线图视图 |
+| 🔌 | **本地联通节点与双向 MCP** | `node/agent.py` 零三方依赖隔离执行；支持消费外部 HTTPS MCP 与暴露 `POST /api/mcp` 服务端接口 |
 | 💰 | **成本与额度治理** | 房间预算、单 Agent 月度额度、全量用量统计 |
 
 ## 架构
@@ -161,6 +162,7 @@ pwsh desktop/Build-Setup.ps1 -Payload <payload.zip> -Output Polylogue-Setup.exe
 ## 文档
 
 - [更新日志](CHANGELOG.md)
+- [2.2 架构演进路线图](docs/roadmap-v2.2.md)
 - [API 说明](docs/api-phase1.md)
 - [UI 规格](docs/design/phase1-ui-spec.md)
 - [界面稿索引](docs/design/mockups/index.html)

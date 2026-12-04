@@ -1039,3 +1039,195 @@ svg.i { flex: none; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-
 @media (pointer: coarse) {
   .btn:not(.sm), .icon-btn:not(.xs), .bnav a { min-height: var(--touch); min-width: var(--touch); }
 }
+
+/* ================= 小助手小波 Polly（方案第十章）：全局右下角悬浮 ================= */
+.polly { position: fixed; right: 20px; bottom: 20px; z-index: 48; display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; }
+.polly > * { pointer-events: auto; }
+.polly-face { display: block; flex: none; border-radius: 50%; background-repeat: no-repeat; }
+.polly-fab {
+  position: relative; width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center;
+  background: #131824; border: 1px solid color-mix(in srgb, var(--pri) 45%, var(--border-strong));
+  box-shadow: 0 10px 28px rgba(8, 10, 20, .35), 0 0 0 4px color-mix(in srgb, var(--pri) 12%, transparent);
+  transition: transform .2s var(--ease), box-shadow .2s var(--ease);
+  animation: polly-breathe 4.2s ease-in-out infinite;
+}
+.polly-fab:hover { transform: translateY(-2px) scale(1.04); }
+.polly-fab:focus-visible, .polly-dot:focus-visible { outline: 2px solid var(--pri); outline-offset: 3px; }
+.polly-fab.on { animation: none; box-shadow: 0 10px 28px rgba(8, 10, 20, .35), 0 0 0 4px color-mix(in srgb, var(--pri) 28%, transparent); }
+.polly-fab.mood-alert { box-shadow: 0 10px 28px rgba(8, 10, 20, .35), 0 0 0 4px color-mix(in srgb, var(--warn) 30%, transparent); }
+.polly-badge {
+  position: absolute; top: -3px; right: -3px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 99px;
+  background: var(--bad); color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center;
+  border: 2px solid var(--bg);
+}
+.polly-dot {
+  position: relative; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
+  background: #131824; border: 1px solid var(--border-strong); opacity: .55; margin-right: -26px;
+  transition: opacity .2s, margin .2s var(--ease);
+}
+.polly-dot:hover, .polly-dot:focus-visible { opacity: 1; margin-right: 0; }
+.polly-dot-badge { position: absolute; top: 2px; left: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
+@keyframes polly-breathe { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+
+.polly-panel {
+  width: min(380px, calc(100vw - 32px)); height: min(600px, calc(100dvh - 120px)); margin-bottom: 12px;
+  display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: hidden;
+  box-shadow: 0 18px 50px rgba(6, 8, 16, .45); border-color: color-mix(in srgb, var(--pri) 30%, var(--border));
+}
+.polly-head { display: flex; align-items: center; gap: 10px; }
+.polly-head .polly-face { background-color: #131824; }
+.polly-head b { display: block; font-size: 14px; }
+.polly-head small { display: block; font-size: 11.5px; }
+.polly-tabs { align-self: stretch; display: flex; }
+.polly-tabs button { flex: 1; }
+.polly-model { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.polly-model .select { flex: 1; min-width: 0; }
+.polly-msgs, .polly-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+.polly-hello p { font-size: 13px; color: var(--ink-2, var(--fg)); line-height: 1.6; }
+.polly-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.polly-quick .chip { cursor: pointer; text-align: left; }
+.polly-quick .chip:hover { border-color: var(--pri); color: var(--pri); }
+.polly-msg { display: flex; flex-direction: column; gap: 4px; max-width: 92%; }
+.polly-msg.me { align-self: flex-end; align-items: flex-end; }
+.polly-bubble { padding: 8px 11px; border-radius: 12px; font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; background: var(--sec); border: 1px solid var(--border); }
+.polly-msg.me .polly-bubble { background: var(--pri); color: var(--pfg); border-color: var(--pri); border-bottom-right-radius: 4px; }
+.polly-msg.polly .polly-bubble { border-bottom-left-radius: 4px; }
+.polly-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: var(--mfg); }
+.polly-typing { display: inline-flex; gap: 4px; }
+.polly-typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--pri); animation: polly-dot 1s infinite ease-in-out; }
+.polly-typing i:nth-child(2) { animation-delay: .15s; }
+.polly-typing i:nth-child(3) { animation-delay: .3s; }
+@keyframes polly-dot { 0%, 80%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+.polly-input { display: flex; gap: 6px; }
+.polly-input .input { flex: 1; min-width: 0; }
+.polly-tip { font-size: 12px; line-height: 1.55; }
+.polly-sub { font-size: 12.5px; font-weight: 600; margin-top: 4px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.polly-sub small { font-weight: 400; font-size: 11px; }
+.polly-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.polly-actions .btn { justify-content: flex-start; gap: 6px; font-size: 12px; }
+.polly-actions .btn .nav-badge { margin-left: auto; }
+.polly-undo { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; background: var(--pri-soft); font-size: 12px; }
+.polly-notice { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.polly-notice:hover { border-color: var(--pri); }
+.polly-notice b { font-size: 12.5px; }
+.polly-notice small { font-size: 11.5px; }
+.polly-notes { min-height: 110px; font-size: 13px; }
+.polly-entry { display: flex; gap: 6px; }
+.polly-entry .input { flex: 1; min-width: 0; }
+.polly-entries { list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; padding: 0; margin: 0; }
+.polly-entries li { display: flex; gap: 6px; align-items: baseline; line-height: 1.5; }
+.polly-entries .badge.k-决定 { color: var(--ok); }
+.polly-entries .badge.k-待办 { color: var(--warn); }
+.polly-entries .badge.k-问题 { color: var(--bad); }
+.linkish { color: var(--pri); font-size: inherit; padding: 0; background: none; border: 0; cursor: pointer; }
+.linkish:hover { text-decoration: underline; }
+
+/* 「小波正在记录」透明提示：对房间成员公开 */
+.polly-recording {
+  position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 70;
+  display: inline-flex; align-items: center; gap: 8px; max-width: calc(100vw - 24px);
+  padding: 5px 6px 5px 12px; border-radius: 99px; font-size: 12px;
+  background: color-mix(in srgb, var(--card) 72%, transparent); backdrop-filter: blur(8px);
+  border: 1px solid color-mix(in srgb, var(--bad) 40%, var(--border)); color: var(--fg);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .18);
+}
+.rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); flex: none; animation: polly-rec 1.4s ease-in-out infinite; }
+@keyframes polly-rec { 50% { opacity: .35; } }
+.polly-rec-stop { font-size: 11.5px; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--border); background: var(--sec); color: var(--fg); }
+
+/* 工作台内：避开底部输入框，略缩小 */
+.polly.in-bench { bottom: 92px; right: 14px; }
+.polly.in-bench .polly-fab { transform: scale(.82); transform-origin: bottom right; }
+
+@media (max-width: 1024px) {
+  .polly { right: 14px; bottom: 16px; }
+}
+@media (max-width: 599px) {
+  .polly.with-bnav { bottom: calc(70px + env(safe-area-inset-bottom)); }
+  .polly.in-bench { bottom: calc(86px + env(safe-area-inset-bottom)); right: 10px; }
+  .polly.compact .polly-fab, .polly.compact .polly-dot { display: none; }
+  .polly-fab { width: 54px; height: 54px; }
+  .polly-fab .polly-face { transform: scale(.88); }
+  /* 手机端：底部抽屉，不遮挡底部导航 */
+  .polly-panel {
+    position: fixed; left: 0; right: 0; bottom: 0; width: 100%; height: auto; max-height: 78dvh; min-height: 50dvh;
+    margin: 0; border-radius: 18px 18px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  .polly.with-bnav .polly-panel { bottom: calc(57px + env(safe-area-inset-bottom)); padding-bottom: 12px; max-height: calc(78dvh - 57px); }
+  .polly-actions { grid-template-columns: 1fr; }
+  .polly-recording { top: calc(58px + env(safe-area-inset-top)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .polly-fab, .rec-dot, .polly-typing i { animation: none !important; }
+  .polly-fab, .polly-dot { transition: none; }
+}
+
+/* ================= Agent 地图 / 合并队列 / 同步状态 / 2.2 路线图 ================= */
+.amap-room { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.amap-room .select { min-width: 200px; max-width: 320px; }
+.amap-tabs { margin-bottom: 16px; }
+.amap-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+.amap-stat { padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+.amap-stat b { font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
+.amap-stat small { font-size: 11.5px; }
+.amap-topo { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.amap-node { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.amap-node.hub { border-color: color-mix(in srgb, var(--pri) 45%, var(--border)); grid-row: span 2; }
+.amap-node.ghost { border-style: dashed; background: transparent; }
+.amap-node header, .amap-rm header { display: flex; align-items: center; gap: 10px; }
+.amap-node header b, .amap-rm header b { display: block; font-size: 13.5px; }
+.amap-node header small, .amap-rm header small { display: block; font-size: 11.5px; }
+.amap-node-ic { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--pri-soft); color: var(--pri); flex: none; }
+.amap-cards { display: flex; flex-direction: column; gap: 6px; }
+.amap-agent { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border); }
+.amap-agent b { display: block; font-size: 12.5px; }
+.amap-agent small { display: block; font-size: 11px; }
+.amap-agent.off { opacity: .55; }
+.amap-hb { width: 10px; height: 10px; border-radius: 50%; background: var(--mfg); flex: none; margin: 0 4px; }
+.amap-hb.on { background: var(--ok); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 20%, transparent); animation: polly-rec 2s ease-in-out infinite; }
+.amap-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 500; white-space: nowrap; border: 1px solid var(--border); background: var(--sec); color: var(--mfg); }
+.amap-pill.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.amap-pill.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.amap-pill.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--border)); background: color-mix(in srgb, var(--bad) 10%, transparent); }
+.amap-pill.info { color: var(--info); border-color: color-mix(in srgb, var(--info) 40%, var(--border)); background: color-mix(in srgb, var(--info) 10%, transparent); }
+.amap-empty { font-size: 12.5px; padding: 10px 12px; }
+.amap-h { font-size: 14px; font-weight: 600; margin: 22px 0 10px; }
+.amap-table { overflow: hidden; }
+.amap-tr { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.3fr) 90px minmax(0, 1.5fr) 90px; gap: 10px; align-items: center; padding: 9px 14px; font-size: 12.5px; border-top: 1px solid var(--border); }
+.amap-tr.q { grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) 80px 80px minmax(0, 1.6fr); }
+.amap-tr.head { border-top: 0; background: var(--sec); font-size: 11.5px; color: var(--mfg); font-weight: 600; }
+.amap-note { display: flex; align-items: center; gap: 8px; padding: 10px 14px; margin-bottom: 12px; font-size: 12.5px; border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); color: var(--warn); }
+.amap-foot { font-size: 12px; margin-top: 12px; line-height: 1.6; }
+.amap-sync { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.amap-panel { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.amap-panel h3 { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; margin-bottom: 2px; }
+.amap-panel .btn { align-self: flex-start; }
+.amap-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.amap-row .amap-pill { white-space: normal; text-align: right; }
+.amap-tip { font-size: 11.5px; line-height: 1.55; }
+.amap-roadmap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.amap-roadmap .amap-foot { grid-column: 1 / -1; }
+.amap-rm { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.amap-goal { font-size: 13px; line-height: 1.6; }
+.amap-rm ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--ink-2, var(--fg)); line-height: 1.5; }
+.amap-phases { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+
+@media (max-width: 1024px) {
+  .amap-sync { grid-template-columns: 1fr 1fr; }
+  .amap-roadmap { grid-template-columns: 1fr; }
+  .amap-node.hub { grid-row: auto; }
+}
+@media (max-width: 599px) {
+  .amap-stats { grid-template-columns: 1fr 1fr; }
+  .amap-sync { grid-template-columns: 1fr; }
+  .amap-room .select { min-width: 0; flex: 1; max-width: none; }
+  .amap-tabs { display: flex; }
+  .amap-tabs button { flex: 1; }
+  .amap-tr, .amap-tr.q { grid-template-columns: 1fr auto; row-gap: 4px; }
+  .amap-tr > span:nth-child(n+4) { grid-column: 1 / -1; }
+  .amap-tr.head { display: none; }
+  .amap-topo { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .amap-hb.on { animation: none; }
+}

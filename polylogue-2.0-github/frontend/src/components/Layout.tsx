@@ -6,6 +6,7 @@ import { useTheme } from '../state/theme'
 import { useWorkspace } from '../state/workspace'
 import { Avatar } from './Avatar'
 import { BrandMark, Icon } from './Icon'
+import { PollyAssistant } from './PollyAssistant'
 
 const ROLE_TAG = { owner: '主管理员', admin: '授权管理员', member: '团队成员' }
 
@@ -51,6 +52,7 @@ export function Layout() {
                   : p.startsWith('/transfer-owner') ? '主管理员转让'
                     : p.startsWith('/extensions') ? 'MCP 与技能'
                       : p.startsWith('/agents') ? '团队 Agent 池'
+                        : p.startsWith('/agent-map') ? 'Agent 地图'
                         : p.startsWith('/usage') ? '账单与用量' : '我的与设置'
 
   const showBottomNav = !inBench && !inputFocused
@@ -84,6 +86,10 @@ export function Layout() {
         <NavLink className="nav-item" to="/agents" title="团队 Agent 池">
           <Icon name="agent" size={18} />
           <span className="nav-lbl">团队</span>
+        </NavLink>
+        <NavLink className="nav-item" to="/agent-map" title="Agent 地图 · 合并队列 · 2.2 路线图">
+          <Icon name="device" size={18} />
+          <span className="nav-lbl">地图</span>
         </NavLink>
         <NavLink className="nav-item rail-hide-item" to="/usage" title="账单与用量">
           <Icon name="chart" size={18} />
@@ -207,6 +213,9 @@ export function Layout() {
           </NavLink>
         </nav>
       )}
+
+      {/* 小助手小波：全局右下角悬浮，手机端避开底部导航，软键盘弹出时缩小 */}
+      <PollyAssistant withBottomNav={showBottomNav} inBench={inBench} compact={inputFocused} />
 
       {open && <div className="nav-scrim" onClick={() => setOpen(false)} />}
     </div>

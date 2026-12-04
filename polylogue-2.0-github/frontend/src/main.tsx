@@ -28,6 +28,7 @@ const AdminSettingsPage = lazy(() => import('./pages/AdminSettings').then((m) =>
 const AgentsPage = lazy(() => import('./pages/Agents').then((m) => ({ default: m.AgentsPage })))
 const ExtensionsPage = lazy(() => import('./pages/Extensions').then((m) => ({ default: m.ExtensionsPage })))
 const UsagePage = lazy(() => import('./pages/Usage').then((m) => ({ default: m.UsagePage })))
+const AgentMapPage = lazy(() => import('./pages/AgentMap').then((m) => ({ default: m.AgentMapPage })))
 
 const Fallback = ({ label = '加载中…' }: { label?: string }) => (
   <div className="center-fill">{label}</div>
@@ -83,6 +84,7 @@ async function bootstrap() {
                     <Route path="/agents" element={<Suspense fallback={<Fallback />}><AgentsPage /></Suspense>} />
                     <Route path="/extensions" element={<Suspense fallback={<Fallback />}><ExtensionsPage /></Suspense>} />
                     <Route path="/usage" element={<Suspense fallback={<Fallback />}><UsagePage /></Suspense>} />
+                    <Route path="/agent-map" element={<Suspense fallback={<Fallback label="加载 Agent 地图…" />}><AgentMapPage /></Suspense>} />
                   </Route>
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>

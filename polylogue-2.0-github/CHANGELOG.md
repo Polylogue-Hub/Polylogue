@@ -71,6 +71,9 @@
 #### 前端
 
 - 新增注册、老账号迁移、重置密码、邀请码管理、成员管理、管理员设置、审计日志、主管理员转让、审阅收件箱、通知中心等页面。
+- 新增 **Polylogue 小助手「小波 Polly」**（`PollyAssistant.tsx` + `pollyKnowledge.ts`）：全局右下角悬浮形象（四态表情），内置 2.1 完整知识库、账号模型选择器、受控快捷导航/主题切换、个人笔记与团队会议记录（「小波正在记录」提示及 Markdown 导出）。
+- 新增 **Agent 地图与演进视图**（`/agent-map`，`AgentMap.tsx`）：可视化呈现设备节点、Agent 能力卡、任务租约/心跳状态、合并队列（批量/二分预览）、Web Push/同步状态与 2.2 架构路线图（`docs/roadmap-v2.2.md`）。
+- 新增 **服务端 MCP 接口**（`POST /api/mcp`，`backend/app/mcp_server.py`），与外部 MCP 消费端（`workbench_tools.py`）共同构成双向 MCP 能力。
 - 敏感操作二次验证面板（`StepUpSheet`），密码输入组件统一校验与可见性切换。
 - 主题切换、移动端布局重构，以及断线后的状态补偿拉取。
 

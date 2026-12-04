@@ -22,6 +22,7 @@ from .auth import (
 from .config import Settings
 from .db import Store
 from .links import links
+from .mcp_server import mcp_router
 from .private_verify import private_verify
 from .review_conclusions import reviews_router
 from .workbench_api import wb
@@ -106,6 +107,7 @@ def create_app(settings: Settings | None = None):
 
     app.include_router(api)
     app.include_router(links)
+    app.include_router(mcp_router)
     app.include_router(private_verify)
     app.include_router(reviews_router)
     app.include_router(wb)
