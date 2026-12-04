@@ -263,19 +263,19 @@ function Workbench({ id }: { id: string }) {
     <div className="wb-shell">
       {/* 顶栏 */}
       <header className="wb-topbar">
-        <Link className="icon-btn sm" to="/" aria-label="返回任务首页"><Icon name="back" size={16} /></Link>
+        <Link className="icon-btn sm wb-nav-btn" to="/" aria-label="返回任务首页"><Icon name="back" size={16} /></Link>
         <div className="wb-room-meta">
-          <div className="row" style={{ gap: 6 }}>
+          <div className="wb-title-row">
             <b className="wb-title">{s.title}</b>
-            <span className="badge b-ok"><span className="dot d-ok" />{running.length ? `${running.length} 执行` : '协作中'}</span>
+            <span className="badge b-ok wb-live-badge"><span className="dot d-ok" />{running.length ? `${running.length} 执行` : '协作中'}</span>
           </div>
-          <div className="row faint" style={{ fontSize: 11, gap: 6 }}>
-            <span className="branch-pill mono"><Icon name="branch" size={11} />{s.repo_name || '未绑定仓库'}</span>
-            <span className="mono">{s.base_branch || 'main'}</span>
+          <div className="wb-repo-row faint">
+            <span className="branch-pill mono ellipsis"><Icon name="branch" size={11} />{s.repo_name || '未绑定仓库'}</span>
+            <span className="mono wb-base-branch">{s.base_branch || 'main'}</span>
           </div>
         </div>
 
-        <span className="sp" />
+        <span className="sp wb-top-sp" />
 
         <div className="avs" title="房间成员">
           {s.members.map((m) => (
@@ -286,22 +286,24 @@ function Workbench({ id }: { id: string }) {
           ))}
         </div>
 
-        <button className="badge clickable" onClick={() => { setTab('approvals'); setRightOpen(true) }} title="查看审批与联通节点">
-          <Icon name="shield" size={11} />{pendingApprovals.length > 0 ? `${pendingApprovals.length} 待批` : `${onlineCount}/${s.members.length} 人`}
-        </button>
-
-        {isOwner && (
-          <button className="btn btn-quiet sm" onClick={() => makeInvite()} aria-label="邀请成员">
-            <Icon name="plus" size={12} /><span>邀请</span>
+        <div className="wb-top-acts">
+          <button className="badge clickable wb-approve-pill" onClick={() => { setTab('approvals'); setRightOpen(true) }} title="查看审批与联通节点">
+            <Icon name="shield" size={11} />{pendingApprovals.length > 0 ? `${pendingApprovals.length} 待批` : `${onlineCount}/${s.members.length} 人`}
           </button>
-        )}
 
-        <button className="icon-btn sm" aria-pressed={leftOpen} onClick={toggleLeft} aria-label="切换分支与文件栏" title="切换左侧分支/文件栏">
-          <Icon name="branch" size={15} />
-        </button>
-        <button className="icon-btn sm" aria-pressed={rightOpen} onClick={toggleRight} aria-label="切换右侧工作面板" title="切换右侧工作面板">
-          <Icon name="panel" size={15} />
-        </button>
+          {isOwner && (
+            <button className="btn btn-quiet sm wb-invite-btn" onClick={() => makeInvite()} aria-label="邀请成员" title="邀请成员">
+              <Icon name="plus" size={12} /><span className="wb-invite-lbl">邀请</span>
+            </button>
+          )}
+
+          <button className="icon-btn sm wb-nav-btn" aria-pressed={leftOpen} onClick={toggleLeft} aria-label="切换分支与文件栏" title="切换左侧分支/文件栏">
+            <Icon name="branch" size={15} />
+          </button>
+          <button className="icon-btn sm wb-nav-btn" aria-pressed={rightOpen} onClick={toggleRight} aria-label="切换右侧工作面板" title="切换右侧工作面板">
+            <Icon name="panel" size={15} />
+          </button>
+        </div>
       </header>
 
       {/* 状态条（方案 7.5：审批模式、流程进度、预算在小屏改紧凑胶囊，永不隐藏！） */}

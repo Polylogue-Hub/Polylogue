@@ -79,11 +79,11 @@ export function ReviewsPage() {
       setApprovals(aps)
       setWorktrees(wts)
       setTestRuns(runs)
-      if (!activeWtId && wts.length > 0) setActiveWtId(wts[0].id)
+      if (wts.length > 0) setActiveWtId((prev) => prev || wts[0].id)
     } finally {
       setLoading(false)
     }
-  }, [activeWtId])
+  }, [])
 
   useEffect(() => {
     if (sessionId) loadRoom(sessionId)
