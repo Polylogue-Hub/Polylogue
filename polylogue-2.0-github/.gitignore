@@ -1,0 +1,45 @@
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+deploy/backend.env
+desktop/team-server.txt
+*.pem
+*.key
+.vault-key
+
+# Databases & Local Runtime Data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+backend/data/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Frontend / Node
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# Desktop Build Artifacts
+desktop/*.exe
+desktop/*.dll
+desktop/*.pdb
+desktop/bin/
+desktop/obj/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
