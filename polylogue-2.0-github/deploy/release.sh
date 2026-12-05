@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 077
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
-managed=(backend frontend node .dockerignore .env.example docker-compose.yml deploy/Dockerfile deploy/Caddyfile deploy/backend.env.example deploy/DEPLOY.md LICENSE NOTICE)
+managed=(backend frontend node .dockerignore .env.example docker-compose.yml deploy/Dockerfile deploy/Caddyfile deploy/caddy-entrypoint.sh deploy/backend.env.example deploy/DEPLOY.md LICENSE NOTICE)
 action=${1:-}
 case "$action" in
   deploy) (($# == 3)) || fail 'Usage: release.sh deploy PROJECT_DIR COMPOSE_PROJECT' ;;

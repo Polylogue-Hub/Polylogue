@@ -123,7 +123,7 @@ internal sealed class Polylogue : Form
             var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "WebView2"));
             await view.EnsureCoreWebView2Async(environment);
             var core = view.CoreWebView2;
-            core.Settings.UserAgent += " PolylogueDesktop/2.0";
+            core.Settings.UserAgent += " PolylogueDesktop/2.1";
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsWebMessageEnabled = false;
             core.Settings.AreHostObjectsAllowed = false;

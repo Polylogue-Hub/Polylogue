@@ -87,13 +87,14 @@ export function HomePage() {
                 const ratio = budget ? Math.min(100, Math.round((cost / budget) * 100)) : 0
                 return (
                   <button key={s.id} className="room-row-card" onClick={() => nav(`/s/${s.id}`)}>
-                    <div className="row">
+                    <div className="rr-head">
                       <span className="badge b-ok"><span className={`dot ${s.busy ? 'd-ok' : 'd-warn'}`} />{s.busy ? '协作中' : '就绪'}</span>
                       <b className="rr-title">{s.title}</b>
-                      {s.repo_name && <span className="branch-pill mono"><Icon name="branch" size={11} />{s.repo_name} · {s.base_branch || 'main'}</span>}
-                      <span className="sp" />
-                      {(s.pending_approvals ?? 0) > 0 && <span className="badge b-warn"><Icon name="shield" size={10} />{s.pending_approvals} 待审批</span>}
-                      <span className="faint mono" style={{ fontSize: 11 }}>{timeAgo(s.updated_at)}</span>
+                      {s.repo_name && <span className="branch-pill mono rr-repo"><Icon name="branch" size={11} />{s.repo_name} · {s.base_branch || 'main'}</span>}
+                      <span className="rr-meta-right">
+                        {(s.pending_approvals ?? 0) > 0 && <span className="badge b-warn"><Icon name="shield" size={10} />{s.pending_approvals} 待审批</span>}
+                        <span className="faint mono rr-time">{timeAgo(s.updated_at)}</span>
+                      </span>
                     </div>
                     <p className="rr-prev">{s.last_preview || '房间已就绪，点击进入协作工作台或等待室'}</p>
                     <div className="row rr-foot">

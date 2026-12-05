@@ -27,7 +27,18 @@ const delay = async <T>(v: T, ms = 120): Promise<T> => { await sleep(ms); return
 const round4 = (n: number) => Math.round(n * 10000) / 10000
 
 /** 模拟模式的"我"。桌面客户端里这是本机账户；合作模式下其他人是组员 */
-export const MOCK_ME: User = { id: 'u_lin', name: '林', short: '林', color: '#FFD8A8', is_admin: true, monthly_limit_cny: 100 }
+export const MOCK_ME: User = {
+  id: 'u_lin',
+  username: 'lin',
+  name: '林小舟',
+  short: '林',
+  color: '#FFD8A8',
+  role: 'owner',
+  is_admin: true,
+  disabled: false,
+  needs_migration: false,
+  monthly_limit_cny: 500,
+}
 const PEOPLE: Record<string, { name: string; short: string; color: string }> = {
   u_lin: { name: '林', short: '林', color: '#FFD8A8' },
   u_zhe: { name: '阿哲', short: '哲', color: '#CDE8FF' },
@@ -45,8 +56,12 @@ const PRESETS: ProviderPreset[] = [
     models: [{ id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' }, { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' }] },
   { id: 'deepseek', channel: 'official', label: 'DeepSeek 官方', base_url: 'https://api.deepseek.com', needs_key: true, verified: true,
     models: [{ id: 'deepseek-chat', label: 'DeepSeek Chat' }, { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner' }] },
-  { id: 'dashscope', channel: 'official', label: '通义千问（阿里云百炼）', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', needs_key: true, verified: true,
-    models: [{ id: 'qwen-max', label: 'Qwen Max' }, { id: 'qwen-vl-max', label: 'Qwen VL Max' }] },
+  { id: 'zhipu', channel: 'official', label: '智谱 GLM（Z.ai）', base_url: 'https://api.z.ai/api/paas/v4', needs_key: true, verified: true,
+    models: [{ id: 'glm-5.4', label: 'GLM-5.4' }] },
+  { id: 'moonshot', channel: 'official', label: 'Kimi（Moonshot）', base_url: 'https://api.moonshot.ai/v1', needs_key: true, verified: true,
+    models: [{ id: 'kimi-k3.1-pro', label: 'Kimi K3.1 Pro' }] },
+  { id: 'dashscope', channel: 'official', label: '通义千问（Model Studio 国际站）', base_url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', needs_key: true, verified: true,
+    models: [{ id: 'qwen4-max', label: 'Qwen4 Max' }, { id: 'qwen-plus', label: 'Qwen Plus' }] },
   { id: 'ollama', channel: 'official', label: 'Ollama 本机', base_url: 'http://localhost:11434', needs_key: false, verified: true,
     models: [{ id: 'llama3.1:8b', label: 'Llama 3.1 8B' }, { id: 'qwen2.5:7b', label: 'Qwen 2.5 7B' }] },
   // APIKEY.FAN：地址和模型列表等后端核实。这里只是可编辑的占位
@@ -282,6 +297,44 @@ function seedTask(st: Store, p: Post, agentId: string, step: number, stage: stri
 }
 
 function seed() {
+  // 0. 主演示合作开发房间（含真实合并验证、接口意图冲突、借出验收、待复核结论）
+  const pay = newStore({
+    id: 'r_pay',
+    title: '支付网关重构 · 冲刺 23',
+    space: 'team',
+    flow: 'pipe',
+    owner_id: 'u_lin',
+    updated_at: ago(5),
+    last_preview: 'Codex：已完成退款幂等与重试改造，等待真实合并验证与审批',
+    repo_url: 'https://github.com/acme/pay-gateway.git',
+    repo_name: 'acme/pay-gateway',
+    base_branch: 'main',
+    budget_cny: 100,
+    cost_cny: 38.62,
+    approval_mode: 'risky_and_push',
+    pending_approvals: 2,
+    server_repo_configured: true,
+    test_command: 'pytest -q',
+    push_enabled: true,
+    members: [me(), member('u_zhe', true), member('u_yu', true)],
+    agents: [toSessionAgent(agents[0]), toSessionAgent(agents[1]), toSessionAgent(agents[3]), TEAM_AGENTS[0]],
+  })
+  const payPost: Post = {
+    id: uid('p_'),
+    session_id: pay.session.id,
+    author_id: 'u_lin',
+    content: '@资料整理 @分析 推进退款幂等与 Webhook 签名校验，合并前执行真实合并验证并关注接口意图冲突。',
+    created_at: ago(25),
+    flow: 'pipe',
+    agent_ids: ['ag_reader', 'ag_analyst'],
+    attachments: [],
+    handoff_task_id: null,
+  }
+  pay.posts.push(payPost)
+  const pt1 = seedTask(pay, payPost, 'ag_reader', 0, '规划', '已梳理 `refund.go` 与 `webhook.go` 的改动边界：\n1. 退款接口保持 `GET /api/orders#mode=detail` 兼容\n2. Webhook 签名校验新增 HMAC-SHA256 常量时间比对', { cost_cny: 0.14 })
+  seedTask(pay, payPost, 'ag_analyst', 1, '编码', '已在独立 Worktree `wt/codex-refund` 完成幂等 Key 与重试退避，单测 18/18 通过，请进行真实合并验证并批准。', { depends_on: [pt1.id], cost_cny: 0.28 })
+  refreshCounts(pay)
+
   // 1. 合作：PDF 分析 + 审查（已完成，作为最近会话展示）
   const a = newStore({ id: 'r_solo_pdf', title: 'Q3 经营报告要点核对', space: 'team', flow: 'pipe', owner_id: 'u_lin', updated_at: ago(40),
     last_preview: '审查：第 2 条把硬件收入降幅写成了 16%，原文是 6%', members: [me()], agents: [toSessionAgent(agents[1]), toSessionAgent(agents[2])] })
@@ -807,12 +860,16 @@ export const workspaceMock: WorkspaceApi = {
   async post(id, input: PostInput) {
     const st = store(id)
     if (!input.content.trim() && !input.attachments.length) throw new ApiError(400, 'empty', '消息不能为空')
+    if (input.client_id) {
+      const existing = st.posts.find((x) => x.author_id === MOCK_ME.id && x.client_id === input.client_id)
+      if (existing) return delay(existing, 40)
+    }
     const active = input.agent_ids.filter((aid) => agentById(st, aid)?.state === 'active')
     if (!active.length && input.flow !== 'direct') throw new ApiError(400, 'no_agent', '至少选择一个已启用的 Agent')
     const minimum: Partial<Record<Flow, number>> = { pipe: 2, cross: 3, debate: 3, round: 2 }
     if (active.length < (minimum[input.flow] ?? 0)) throw new ApiError(400, 'invalid_flow', `${{ direct: '', pipe: '流水线', cross: '交叉验证', debate: '辩论', round: '圆桌' }[input.flow]}至少需要 ${minimum[input.flow]} 个 Agent`)
     const p: Post = { id: uid('p_'), session_id: id, author_id: MOCK_ME.id, content: input.content, created_at: now(), flow: input.flow,
-      agent_ids: active, attachments: input.attachments, handoff_task_id: input.handoff_task_id ?? null }
+      agent_ids: active, attachments: input.attachments, handoff_task_id: input.handoff_task_id ?? null, client_id: input.client_id ?? null }
     st.posts.push(p)
     st.session.flow = input.flow
     emit(st, { type: 'post', post: p })

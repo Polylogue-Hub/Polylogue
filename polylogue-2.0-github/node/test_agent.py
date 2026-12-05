@@ -5,7 +5,16 @@ from unittest.mock import patch
 import unittest
 from types import SimpleNamespace
 
-from agent import SERVICE, make_result, model_endpoint, snapshot, solve
+from agent import (
+    SERVICE,
+    VERIFY_RESULT_KEYS,
+    build_verify_container_cmd,
+    make_result,
+    model_endpoint,
+    run_isolated_verify,
+    snapshot,
+    solve,
+)
 
 
 class LocalAgentTest(unittest.TestCase):
@@ -54,6 +63,68 @@ class LocalAgentTest(unittest.TestCase):
             edit["edits"][0]["path"] = ".env"
             with self.assertRaises(ValueError):
                 make_result(edit, commit, files, True)
+
+    def test_private_verify_enforces_container_isolation_and_sanitized_output(self):
+        with TemporaryDirectory() as tmp:
+            cand = Path(tmp) / "candidate"
+            suite = Path(tmp) / "private_cases"
+            cand.mkdir()
+            suite.mkdir()
+            subprocess.run(["git", "init", "-q", str(cand)], check=True)
+            sample = cand / "sample.txt"
+            sample.write_text("approved")
+            subprocess.run(["git", "-C", str(cand), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(cand), "-c", "user.name=Test", "-c", "user.email=t@example.com", "commit", "-qm", "base"], check=True)
+            sha = subprocess.check_output(["git", "-C", str(cand), "rev-parse", "HEAD"], text=True).strip()
+            sample.write_text("dirty")
+            captured = {}
+
+            def fake_docker(cmd, timeout):
+                mounted = Path(next(arg.removesuffix(":/candidate:ro") for arg in cmd if arg.endswith(":/candidate:ro")))
+                self.assertEqual((mounted / "sample.txt").read_text(), "approved")
+                captured["cmd"] = cmd
+                captured["timeout"] = timeout
+                raw = (
+                    f"FAILED {suite.resolve()}/secret_test.py::test_compat\n"
+                    "api_key=sk-super-secret-value\n"
+                    "/private_suite/secret_case.py:12 AssertionError: mode detail rejected\n"
+                )
+                return 1, raw
+
+            res = run_isolated_verify(
+                case_id="compat-suite-01",
+                commit_sha=sha,
+                candidate_dir=cand,
+                private_suite_dir=suite,
+                command="pytest -q /private_suite",
+                docker_runner=fake_docker,
+            )
+
+            # Verify sandbox isolation flags are strictly enforced
+            cmd = captured["cmd"]
+            self.assertEqual(cmd[:3], ["docker", "run", "--rm"])
+            self.assertIn("--network", cmd)
+            self.assertEqual(cmd[cmd.index("--network") + 1], "none")
+            self.assertIn("--read-only", cmd)
+            self.assertIn("--cap-drop", cmd)
+            self.assertEqual(cmd[cmd.index("--cap-drop") + 1], "ALL")
+            self.assertIn("--security-opt", cmd)
+            self.assertEqual(cmd[cmd.index("--security-opt") + 1], "no-new-privileges")
+            self.assertIn("--user", cmd)
+            self.assertNotEqual(cmd[cmd.index("--user") + 1], "0:0")
+            self.assertIn("--memory", cmd)
+            self.assertIn("--cpus", cmd)
+            self.assertIn("--pids-limit", cmd)
+
+            # Verify output contains strictly the 4 allowed fields and no leaked paths/secrets
+            self.assertEqual(set(res.keys()), set(VERIFY_RESULT_KEYS))
+            self.assertEqual(res["case_id"], "compat-suite-01")
+            self.assertFalse(res["passed"])
+            self.assertEqual(res["commit_sha"], sha)
+            self.assertNotIn("test_compat", res["sanitized_summary"])
+            self.assertNotIn("sk-super-secret-value", res["sanitized_summary"])
+            self.assertNotIn(str(suite.resolve()), res["sanitized_summary"])
+            self.assertNotIn("/private_suite/secret_case.py", res["sanitized_summary"])
 
 
 if __name__ == "__main__":

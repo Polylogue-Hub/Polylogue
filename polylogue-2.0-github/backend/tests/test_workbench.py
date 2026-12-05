@@ -37,8 +37,13 @@ class WorkbenchTestCase(TestCase):
 
     def account(self, name, admin=False):
         code = "TABLE2" if admin else self.ok("POST", "/api/invites", self.owner, json={"note": name})["code"]
-        response = self.client.post("/api/auth/login", json={"invite_code": code, "name": name})
-        self.assertEqual(response.status_code, 200)
+        response = self.client.post("/api/auth/register", json={
+            "invite_code": code,
+            "username": f"user_{name.lower()}",
+            "name": name,
+            "password": f"Strong{name}99",
+        })
+        self.assertEqual(response.status_code, 201)
         self.assertIn("Secure", response.headers["set-cookie"])
         result = (response.json()["id"], response.cookies.get("rt_session"))
         self.client.cookies.clear()
@@ -75,6 +80,15 @@ class WorkbenchTestCase(TestCase):
         return path, room
 
 class WorkbenchBoundaryTests(WorkbenchTestCase):
+    def test_offline_retry_after_account_switch(self):
+        room, _ = self.room([self.agent(self.owner)], guests=(self.alice,))
+        self.ok("POST", room + "/start", self.owner)
+        post = {"expected_author_id": self.owner[0], "client_id": "queued-1", "flow": "direct",
+                "agent_ids": [], "attachments": [], "content": "offline message"}
+        self.assertEqual(self.request("POST", room + "/posts", self.alice, json=post).status_code, 409)
+        first = self.ok("POST", room + "/posts", self.owner, json=post)
+        self.assertEqual(self.ok("POST", room + "/posts", self.owner, json=post)["id"], first["id"])
+
     def test_room_branch_worktree_authorization(self):
         agent = self.agent(self.owner)
         room, session = self.room([agent], guests=(self.alice,))
@@ -124,8 +138,9 @@ class WorkbenchBoundaryTests(WorkbenchTestCase):
         self.assertEqual(self.ok("GET", room + "/approvals", self.owner)[0]["command"], "git status")
         endpoint = room + f"/approvals/{approval['id']}/decide"
         self.assertEqual(403, self.request("POST", endpoint, self.bob, json={"decision": "approve"}).status_code)
+        self.assertEqual(403, self.request("POST", endpoint, self.owner, json={"decision": "once"}).status_code)
         with ThreadPoolExecutor(max_workers=2) as workers:
-            calls = [workers.submit(self.request, "POST", endpoint, actor, json={"decision": decision})
+            calls = [workers.submit(self.request, "POST", endpoint, actor, json={"decision": decision, "confirm_password": "StrongHost99"})
                      for actor, decision in ((self.owner, "once"), (self.alice, "reject"))]
             self.assertEqual(sorted(call.result().status_code for call in calls), [200, 409])
         self.assertEqual(409, self.request("POST", endpoint, self.owner, json={"decision": "approve"}).status_code)
@@ -325,9 +340,10 @@ class ProxyCompatibilityTests(TestCase):
         )
         headers = {"Host": "polylogue.test", "Origin": ORIGIN, "X-Forwarded-Proto": "https"}
         with TestClient(app) as client:
-            response = client.post("/api/auth/login", headers=headers,
-                                   json={"invite_code": "TABLE2", "name": "Host"})
-            self.assertEqual(response.status_code, 200)
+            response = client.post("/api/auth/register", headers=headers, json={
+                "invite_code": "TABLE2", "username": "host_proxy", "name": "Host", "password": "ProxyUser99",
+            })
+            self.assertEqual(response.status_code, 201)
             self.assertIn("Secure", response.headers["set-cookie"])
             headers["Cookie"] = f"rt_session={response.cookies.get('rt_session')}"
             session = client.post("/api/sessions", headers=headers, json={})

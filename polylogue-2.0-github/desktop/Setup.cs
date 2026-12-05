@@ -13,10 +13,10 @@ internal static class Setup
         Application.EnableVisualStyles();
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                                 "Programs", "Polylogue");
-        string installation = Path.Combine(root, "2.0");
+        string installation = Path.Combine(root, "2.1");
         string launcher = Path.Combine(installation, "desktop", "Polylogue.exe");
-        if (MessageBox.Show("将 Polylogue 2.0 安装到当前 Windows 账户。\n\n" + installation,
-                "安装 Polylogue 2.0", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+        if (MessageBox.Show("将 Polylogue 2.1 安装到当前 Windows 账户。\n\n" + installation,
+                "安装 Polylogue 2.1", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
             return;
         string staging = Path.Combine(root, "setup-" + Guid.NewGuid().ToString("N"));
         try
@@ -32,7 +32,7 @@ internal static class Setup
                     archive.ExtractToDirectory(staging);
                 Directory.Move(staging, installation);
             }
-            string menu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Polylogue 2.0.lnk");
+            string menu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Polylogue 2.1.lnk");
             if (!File.Exists(menu))
             {
                 var shellType = Type.GetTypeFromProgID("WScript.Shell");
@@ -42,7 +42,7 @@ internal static class Setup
                 shortcut.WorkingDirectory = Path.GetDirectoryName(launcher);
                 shortcut.Save();
             }
-            if (MessageBox.Show("安装完成。现在打开 Polylogue？", "Polylogue 2.0", MessageBoxButtons.YesNo) == DialogResult.Yes)
+            if (MessageBox.Show("安装完成。现在打开 Polylogue？", "Polylogue 2.1", MessageBoxButtons.YesNo) == DialogResult.Yes)
                 Process.Start(launcher);
         }
         catch (Exception ex)

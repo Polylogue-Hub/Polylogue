@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEve
 import { ws, type AttachmentRoute, type Flow, type SessionAgent, type SessionFile, type Task } from '../api'
 import { ACCEPT, fileBlockReason } from '../api/fileKinds'
 import { MODE_FIT } from '../labels'
+import { useSession } from '../state/session'
+import { sendWithOutbox } from '../state/outbox'
 import { useToast } from '../state/toast'
 import { useWorkspace } from '../state/workspace'
 import { Avatar } from './Avatar'
@@ -50,6 +52,7 @@ export function WorkComposer({
   sessionId, branchId, agents, files, team, disabled, budgetExceeded,
   attached, setAttached, relay, relayAgentName, onClearRelay, onSent, autoReply,
 }: Props) {
+  const { user } = useSession()
   const toast = useToast()
   const { prefs, updatePrefs } = useWorkspace()
   const active = agents.filter((a) => a.state === 'active')
@@ -173,15 +176,24 @@ export function WorkComposer({
       .filter((r) => free || r.agent_ids.length)
     setBusy(true)
     try {
-      await ws.post(sessionId, { content: text.trim(), flow, agent_ids: targets, attachments, handoff_task_id: relay?.id, branch_id: branchId ?? undefined })
+      if (!user) return
+      const res = await sendWithOutbox(sessionId, user.id, {
+        content: text.trim(),
+        flow,
+        agent_ids: targets,
+        attachments,
+        handoff_task_id: relay?.id,
+        branch_id: branchId ?? undefined,
+      })
       setText('')
       setAttached([])
       setRoutes({})
       onClearRelay()
       if (ref.current) ref.current.style.height = 'auto'
       onSent?.()
-    } catch (e) { toast((e as Error).message) }
-    finally { setBusy(false) }
+      if (res.status === 'queued') toast('当前离线，消息已存入发件箱，联网后将自动补发')
+      else if (res.status === 'failed' && res.error) toast(res.error)
+    } finally { setBusy(false) }
   }
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -283,43 +295,46 @@ export function WorkComposer({
         />
 
         <div className="wc-tools">
-          <div className="modes-seg" role="group" aria-label="协作模式">
-            {(['pipe', 'cross', 'direct'] as Flow[]).map((f) => (
-              <button key={f} className={flow === f ? 'on' : ''} onClick={() => {
-                setFlow(f)
-                if (f !== 'direct' && targets.length < MIN[f]) setTargets(active.map((a) => a.agent_id))
-              }}>{FLOW_NAME[f]}</button>
-            ))}
+          <div className="wc-tools-scroll">
+            <div className="modes-seg" role="group" aria-label="协作模式">
+              {(['pipe', 'cross', 'direct'] as Flow[]).map((f) => (
+                <button key={f} className={flow === f ? 'on' : ''} onClick={() => {
+                  setFlow(f)
+                  if (f !== 'direct' && targets.length < MIN[f]) setTargets(active.map((a) => a.agent_id))
+                }}>{FLOW_NAME[f]}</button>
+              ))}
+            </div>
+
+            <div className="wc-chips">
+              {agents.map((a) => {
+                const on = targets.includes(a.agent_id)
+                const order = flow !== 'direct' && on ? targets.indexOf(a.agent_id) + 1 : null
+                return (
+                  <button key={a.agent_id} className={`tchip ${on ? 'on' : ''}`} aria-pressed={on} disabled={a.state !== 'active'}
+                    style={{ ['--seat' as string]: a.color }} onClick={() => toggleTarget(a.agent_id)}
+                    title={`${a.owner_name} 的 Agent · 扣 ${a.owner_name} 额度`}>
+                    {order && <em>{order}</em>}
+                    <i />@{a.name}
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
-          <div className="wc-chips">
-            {agents.map((a) => {
-              const on = targets.includes(a.agent_id)
-              const order = flow !== 'direct' && on ? targets.indexOf(a.agent_id) + 1 : null
-              return (
-                <button key={a.agent_id} className={`tchip ${on ? 'on' : ''}`} aria-pressed={on} disabled={a.state !== 'active'}
-                  style={{ ['--seat' as string]: a.color }} onClick={() => toggleTarget(a.agent_id)}
-                  title={`${a.owner_name} 的 Agent · 扣 ${a.owner_name} 额度`}>
-                  {order && <em>{order}</em>}
-                  <i />@{a.name}
-                </button>
-              )
-            })}
-            <button className="tchip ghost" onClick={() => pick.current?.click()} title="上传附件">
-              <Icon name="clip" size={11} />附件
+          <div className="wc-send-bar">
+            <button className="tchip ghost wc-clip-btn" onClick={() => pick.current?.click()} title="上传附件" aria-label="上传附件">
+              <Icon name="clip" size={12} /><span className="wc-clip-lbl">附件</span>
             </button>
             <input ref={pick} type="file" multiple accept={ACCEPT} hidden onChange={(e) => { upload([...(e.target.files ?? [])]); e.target.value = '' }} />
+            <span className="kbd hide-s">⌘ ↵</span>
+            <button className="btn btn-pri sm wc-send-btn" onClick={send} disabled={!canSend}>
+              <Icon name="send" size={12} />发送
+            </button>
           </div>
-
-          <span className="sp" />
-          <span className="kbd hide-s">⌘ ↵</span>
-          <button className="btn btn-pri sm" onClick={send} disabled={!canSend}>
-            <Icon name="send" size={11} />发送
-          </button>
         </div>
       </div>
 
-      <div className="wc-hint">
+      <div className={`wc-hint ${blocked.length > 0 ? 'has-warn' : ''}`}>
         {blocked.length > 0 ? (
           <span className="warn"><Icon name="warn" size={12} />{blocked.map((b) => `${b.a.name}：「${b.f.name}」${b.why}`).join('；')}</span>
         ) : (

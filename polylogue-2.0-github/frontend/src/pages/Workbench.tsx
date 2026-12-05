@@ -1,30 +1,44 @@
-import { USE_MOCK } from '../api'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { DEFAULT_POLICY, ws, type Agent, type ApprovalMode, type BranchStatus, type Session, type SessionFile, type SessionPolicy, type Task, type TaskBranch } from '../api'
+import {
+  DEFAULT_POLICY,
+  USE_MOCK,
+  ws,
+  type Agent,
+  type ApprovalMode,
+  type BranchStatus,
+  type Session,
+  type SessionFile,
+  type SessionPolicy,
+  type Task,
+  type TaskBranch,
+  type WorktreeItem,
+} from '../api'
 import { MODALITY_NAME } from '../api/fileKinds'
 import { v12 } from '../api/v12client'
 import { AgentForm, HEALTH } from '../components/AgentForm'
-import { ApprovalPanel, InlineApprovalCard } from '../components/ApprovalPanel'
+import { ApprovalPanel, canUserDecideApproval, InlineApprovalCard } from '../components/ApprovalPanel'
 import { Avatar } from '../components/Avatar'
 import { FileList, FilePreview } from '../components/Files'
 import { Icon } from '../components/Icon'
 import { Lobby, TTL_CHOICES, ttlValue } from '../components/Lobby'
 import { MemoryPanel } from '../components/MemoryPanel'
+import { PrivateVerifyPanel } from '../components/PrivateVerifyPanel'
 import { FLOW_NAME, TASK_STATUS, Thread, type Lookup } from '../components/Timeline'
-import { fmtDateTime } from '../labels'
 import { WorkComposer } from '../components/WorkComposer'
 import { WorktreePanel } from '../components/WorktreePanel'
+import { fmtDateTime } from '../labels'
+import { useOutbox } from '../state/outbox'
 import { useSession } from '../state/session'
 import { useToast } from '../state/toast'
 import { useBench, useWorkspace } from '../state/workspace'
 
-type DrawerTab = 'worktree' | 'memory' | 'approvals' | 'agents' | 'people'
+type DrawerTab = 'worktree' | 'verify' | 'memory' | 'approvals' | 'agents' | 'people'
 
 const APPROVAL_LABEL: Record<ApprovalMode, string> = {
   every_command: '全部审批',
-  risky_and_push: '危险命令+Push',
-  none: '无需登记',
+  risky_and_push: '危险+Push',
+  none: '自动放行',
 }
 
 export function WorkbenchPage() {
@@ -34,13 +48,15 @@ export function WorkbenchPage() {
 
 function Workbench({ id }: { id: string }) {
   const b = useBench(id)
-  const { user } = useSession()
+  const { user, subscribeUserEvents } = useSession()
   const { agents: myAgents, refreshAgents } = useWorkspace()
+  const outbox = useOutbox(id, user?.id ?? '')
   const toast = useToast()
 
   const [tab, setTab] = useState<DrawerTab>('worktree')
   const [leftOpen, setLeftOpen] = useState(() => window.innerWidth > 1024)
   const [rightOpen, setRightOpen] = useState(() => window.innerWidth > 1180)
+  const [pvPrefill, setPvPrefill] = useState<WorktreeItem | null>(null)
   const toggleLeft = () => setLeftOpen((v) => {
     const next = !v
     if (next && window.innerWidth <= 1024) setRightOpen(false)
@@ -80,8 +96,17 @@ function Workbench({ id }: { id: string }) {
     return () => { active = false }
   }, [id, b.apply, b.conn.status])
 
+  // 订阅账号级 WebSocket 的 approval_synced，确保跨设备处理后本房间卡片立即消失
+  useEffect(() => {
+    return subscribeUserEvents((ev) => {
+      if (ev.type === 'approval_synced' && ev.session_id === id) {
+        b.apply(ev)
+      }
+    })
+  }, [id, subscribeUserEvents, b.apply])
+
   const onScroll = () => { const el = stageRef.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140 }
-  useLayoutEffect(() => { const el = stageRef.current; if (el && stick.current) el.scrollTop = el.scrollHeight }, [b.posts, b.tasks, b.approvals])
+  useLayoutEffect(() => { const el = stageRef.current; if (el && stick.current) el.scrollTop = el.scrollHeight }, [b.posts, b.tasks, b.approvals, outbox.items.length])
 
   const { taskById, tasksByPost, dependentTasks } = useMemo(() => {
     const taskById = new Map(b.tasks.map((task) => [task.id, task]))
@@ -100,6 +125,7 @@ function Workbench({ id }: { id: string }) {
     }
     return { taskById, tasksByPost, dependentTasks }
   }, [b.tasks])
+
   const look: Lookup = useMemo(() => {
     const files = new Map(b.files.map((file) => [file.id, file]))
     return {
@@ -131,6 +157,7 @@ function Workbench({ id }: { id: string }) {
   const pendingApprovals = b.approvals.filter((a) => a.status === 'pending')
   const running = b.tasks.filter((t) => t.status === 'running')
   const available = myAgents.filter((a) => !s.agents.some((x) => x.agent_id === a.id))
+  const roomMemberIds = s.members.map((m) => m.user_id)
 
   const visiblePosts = activeBranchId && b.branches.length > 1
     ? b.posts.filter((p) => !p.branch_id || p.branch_id === activeBranchId)
@@ -140,6 +167,12 @@ function Workbench({ id }: { id: string }) {
   const budget = s.budget_cny
   const costPct = budget && budget > 0 ? Math.min(100, Math.round((cost / budget) * 100)) : 0
   const onlineCount = s.members.filter((m) => m.online).length
+
+  // 4 段流程进度（计划 -> 实现 -> 验证 -> 合并）
+  const stageIdx = activeBranch?.status === 'merged' ? 4
+    : activeBranch?.status === 'review' ? 3
+      : running.length > 0 || visiblePosts.length > 0 ? 2 : 1
+  const stageNames = ['计划', '实现', '验证', '合并']
 
   const togglePolicy = async (patch: Partial<SessionPolicy>) => {
     if (!isOwner) return toast('只有房主可以修改协作规则')
@@ -228,21 +261,21 @@ function Workbench({ id }: { id: string }) {
 
   return (
     <div className="wb-shell">
-      {/* 顶栏：房间 / 仓库 / 在线成员 / 节点 / 邀请 */}
+      {/* 顶栏 */}
       <header className="wb-topbar">
-        <Link className="icon-btn sm" to="/" aria-label="返回大厅"><Icon name="back" size={16} /></Link>
+        <Link className="icon-btn sm wb-nav-btn" to="/" aria-label="返回任务首页"><Icon name="back" size={16} /></Link>
         <div className="wb-room-meta">
-          <div className="row" style={{ gap: 6 }}>
+          <div className="wb-title-row">
             <b className="wb-title">{s.title}</b>
-            <span className="badge b-ok"><span className="dot d-ok" />{running.length ? `协作中 · ${running.length} 执行` : '协作中'}</span>
+            <span className="badge b-ok wb-live-badge"><span className="dot d-ok" />{running.length ? `${running.length} 执行` : '协作中'}</span>
           </div>
-          <div className="row faint" style={{ fontSize: 11, gap: 6 }}>
-            <span className="branch-pill mono"><Icon name="branch" size={11} />{s.repo_name || '未绑定仓库'}</span>
-            <span className="mono">base: {s.base_branch || 'main'}</span>
+          <div className="wb-repo-row faint">
+            <span className="branch-pill mono ellipsis"><Icon name="branch" size={11} />{s.repo_name || '未绑定仓库'}</span>
+            <span className="mono wb-base-branch">{s.base_branch || 'main'}</span>
           </div>
         </div>
 
-        <span className="sp" />
+        <span className="sp wb-top-sp" />
 
         <div className="avs" title="房间成员">
           {s.members.map((m) => (
@@ -253,53 +286,83 @@ function Workbench({ id }: { id: string }) {
           ))}
         </div>
 
-        <button className="badge clickable" onClick={() => { setTab('approvals'); setRightOpen(true) }} title="查看联通节点与审批队列">
-          <Icon name="monitor" size={11} />成员 {onlineCount}/{s.members.length}
-        </button>
-
-        {isOwner && (
-          <button className="btn btn-quiet sm" onClick={() => makeInvite()}>
-            <Icon name="plus" size={12} /><span className="hide-s">邀请</span>
+        <div className="wb-top-acts">
+          <button className="badge clickable wb-approve-pill" onClick={() => { setTab('approvals'); setRightOpen(true) }} title="查看审批与联通节点">
+            <Icon name="shield" size={11} />{pendingApprovals.length > 0 ? `${pendingApprovals.length} 待批` : `${onlineCount}/${s.members.length} 人`}
           </button>
-        )}
 
-        <button className="icon-btn sm" aria-pressed={leftOpen} onClick={toggleLeft} title="切换左侧分支/文件栏">
-          <Icon name="branch" size={15} />
-        </button>
-        <button className="icon-btn sm" aria-pressed={rightOpen} onClick={toggleRight} title="切换右侧抽屉">
-          <Icon name="panel" size={15} />
-        </button>
+          {isOwner && (
+            <button className="btn btn-quiet sm wb-invite-btn" onClick={() => makeInvite()} aria-label="邀请成员" title="邀请成员">
+              <Icon name="plus" size={12} /><span className="wb-invite-lbl">邀请</span>
+            </button>
+          )}
+
+          <button className="icon-btn sm wb-nav-btn" aria-pressed={leftOpen} onClick={toggleLeft} aria-label="切换分支与文件栏" title="切换左侧分支/文件栏">
+            <Icon name="branch" size={15} />
+          </button>
+          <button className="icon-btn sm wb-nav-btn" aria-pressed={rightOpen} onClick={toggleRight} aria-label="切换右侧工作面板" title="切换右侧工作面板">
+            <Icon name="panel" size={15} />
+          </button>
+        </div>
       </header>
 
-      {/* 规则与实时费用栏 */}
-      <div className="wb-rulebar">
-        <button className="rule-chip" disabled={!isOwner} onClick={() => togglePolicy({ agents_open: !policy.agents_open })}>
-          <span className={`sw ${policy.agents_open ? 'on' : ''}`} />开放调用
+      {/* 状态条（方案 7.5：审批模式、流程进度、预算在小屏改紧凑胶囊，永不隐藏！） */}
+      <div className="statusstrip" role="region" aria-label="房间实时状态">
+        <button type="button" className="status-chip warn" onClick={() => { setTab('approvals'); setRightOpen(true) }} title="点击查看审批队列">
+          <Icon name="shield" size={12} />
+          <span>审批: <b>{APPROVAL_LABEL[approvalMode]}</b></span>
         </button>
-        <button className="rule-chip" disabled={!isOwner} onClick={() => togglePolicy({ agent_to_agent: !policy.agent_to_agent })}>
-          <span className={`sw ${policy.agent_to_agent ? 'on' : ''}`} />Agent 自动委托
-        </button>
-        <button className="rule-chip" disabled={!isOwner} onClick={() => togglePolicy({ memory_auto: !(policy.memory_auto ?? true) })}>
-          <span className={`sw ${policy.memory_auto !== false ? 'on' : ''}`} />记忆自动提炼
-        </button>
-        <span className="rule-chip hide-s">
-          <Icon name="shield" size={12} style={{ color: 'var(--warn)' }} />
-          审批：<b style={{ color: 'var(--warn)' }}>{APPROVAL_LABEL[approvalMode]}</b>
+
+        <span className="status-chip pri" title="当前任务流程阶段">
+          <span className="mini-steps" aria-hidden>
+            {[1, 2, 3, 4].map((step) => (
+              <i key={step} className={step < stageIdx ? 'done' : step === stageIdx ? 'cur' : ''} />
+            ))}
+          </span>
+          <span><b>{stageNames[stageIdx - 1]}</b> {stageIdx}/4</span>
         </span>
-        <span className="sp" />
-        <div className={`cost-meter-bar mono ${s.budget_exceeded ? 'bad' : s.budget_warning ? 'warn' : ''}`} title="本场实时花费与预算">
-          <span className="faint">本场</span>
-          <b>¥{cost.toFixed(2)}</b>
+
+        <span className={`status-chip mono ${s.budget_exceeded ? 'bad' : s.budget_warning ? 'warn' : ''}`} title="本场实时花费与预算">
+          <b>¥{cost.toFixed(1)}</b>
           {budget != null && (
             <>
               <span className="meter"><i style={{ width: `${costPct}%` }} /></span>
-              <span className="faint">/¥{budget.toFixed(0)}</span>
+              <span>/¥{budget.toFixed(0)}</span>
             </>
           )}
+        </span>
+
+        <span className="sp" />
+
+        <div className="row desktop-rules">
+          <button className="rule-chip" disabled={!isOwner} onClick={() => togglePolicy({ agents_open: !policy.agents_open })}>
+            <span className={`sw ${policy.agents_open ? 'on' : ''}`} />开放调用
+          </button>
+          <button className="rule-chip" disabled={!isOwner} onClick={() => togglePolicy({ agent_to_agent: !policy.agent_to_agent })}>
+            <span className={`sw ${policy.agent_to_agent ? 'on' : ''}`} />自动委托
+          </button>
+          <button className="rule-chip" disabled={!isOwner} onClick={() => togglePolicy({ memory_auto: !(policy.memory_auto ?? true) })}>
+            <span className={`sw ${policy.memory_auto !== false ? 'on' : ''}`} />记忆提炼
+          </button>
         </div>
       </div>
 
-      {b.conn.status === 'reconnecting' && <div className="conn-banner">连接断开，正在重连…已完成的结果不会丢失</div>}
+      {/* 离线与补发横幅（方案 7.5.3） */}
+      {!outbox.online && (
+        <div className="offline-banner warn" role="status">
+          <Icon name="wifiOff" size={14} />
+          <span>离线中，发送的消息会存入本地发件箱并在联网后自动补发（不重复）</span>
+        </div>
+      )}
+      {outbox.online && outbox.reconnectedCount != null && (
+        <div className="offline-banner ok" role="status">
+          <Icon name="check" size={14} />
+          <span>已恢复连接，已自动补发 {outbox.reconnectedCount} 条消息</span>
+        </div>
+      )}
+      {b.conn.status === 'reconnecting' && outbox.online && (
+        <div className="conn-banner">连接断开，正在重连…已完成的结果不会丢失</div>
+      )}
 
       {/* 三栏协作主体 */}
       <div className={`wb-grid ${leftOpen ? '' : 'no-left'} ${rightOpen ? '' : 'no-right'}`}>
@@ -313,8 +376,8 @@ function Workbench({ id }: { id: string }) {
               <div className="dpane-head">
                 <span className="sec-t" style={{ margin: 0 }}>任务分支</span>
                 <div className="row" style={{ gap: 4 }}>
-                  <button className="icon-btn xs" title="新建任务分支" onClick={() => setNewBranchOpen((v) => !v)}><Icon name="plus" size={13} /></button>
-                  <button className="icon-btn xs show-m" title="关闭面板" onClick={() => setLeftOpen(false)}><Icon name="x" size={13} /></button>
+                  <button className="icon-btn xs" aria-label="新建任务分支" title="新建任务分支" onClick={() => setNewBranchOpen((v) => !v)}><Icon name="plus" size={13} /></button>
+                  <button className="icon-btn xs show-m" aria-label="关闭面板" title="关闭面板" onClick={() => setLeftOpen(false)}><Icon name="x" size={13} /></button>
                 </div>
               </div>
 
@@ -357,52 +420,47 @@ function Workbench({ id }: { id: string }) {
           </aside>
         )}
 
-        {/* 中栏：分支头 + 流水线进度 + 协同时间线 + 底部发言框 */}
+        {/* 中栏：分支头 + 协同时间线 + 离线发件箱气泡 + 发言框 */}
         <main className="wb-center">
           <div className="wb-thead">
             <b>{activeBranch?.title || s.title}</b>
             {activeBranch && <span className="branch-pill mono">{activeBranch.branch_name}</span>}
             <span className="badge b-pri">{FLOW_NAME[s.flow]}</span>
-            <div className="pipe-steps hide-s">
-              <span className={`pstep ${visiblePosts.length ? 'done' : ''}`}>规划</span>
-              <span className="arrow">→</span>
-              <span className={`pstep ${running.length ? 'act' : visiblePosts.length ? 'done' : ''}`}>编码</span>
-              <span className="arrow">→</span>
-              <span className={`pstep ${activeBranch?.status === 'merged' ? 'done' : activeBranch?.status === 'review' ? 'act' : ''}`}>审查</span>
-            </div>
             <span className="sp" />
             {activeBranch && activeBranch.status !== 'merged' && (
               <div className="row">
                 {activeBranch.status === 'active' && (
                   <button className="btn btn-quiet sm" onClick={() => setBranchStatus(activeBranch, 'review')}>提交评审</button>
                 )}
-                {isOwner && (
-                  <button className="btn btn-ok sm" onClick={() => setBranchStatus(activeBranch, 'merged')}>标记已合并</button>
-                )}
+                <Link className="btn btn-quiet sm" to="/reviews">去审阅</Link>
               </div>
             )}
           </div>
 
           <div className="stage" ref={stageRef} onScroll={onScroll}>
             <div className="stage-inner wide">
-              {pendingApprovals.map((ap) => (
-                <InlineApprovalCard
-                  key={ap.id}
-                  item={ap}
-                  sessionId={s.id}
-                  canDecide={isOwner || ap.owner_id === myId}
-                  onUpdated={(updated) => b.apply({ type: 'approval', approval: updated })}
-                />
-              ))}
+              {pendingApprovals.map((ap) => {
+                const perm = canUserDecideApproval(user, s.owner_id, roomMemberIds, ap)
+                return (
+                  <InlineApprovalCard
+                    key={ap.id}
+                    item={ap}
+                    sessionId={s.id}
+                    canDecide={perm.allowed}
+                    identity={perm.identity}
+                    onUpdated={(updated) => b.apply({ type: 'approval', approval: updated })}
+                  />
+                )
+              })}
 
               {!visiblePosts.length ? (
                 <div className="bench-empty">
                   <h3>协作工作台已就绪</h3>
-                  <p>使用下方发言框 <b>@ 提及成员或 Agent</b>，选择「流水线 / 交叉验证 / 自由协作」推进当前任务分支。所有 Agent 输出都会标注节点归属与扣费方。</p>
+                  <p>使用下方发言框 <b>@ 提及成员或 Agent</b>，推进当前任务分支。合并前可执行真实合并验证、检查接口意图冲突并请队友验收。</p>
                   <div className="empty-steps">
-                    <span><Icon name="branch" size={14} />登记 Worktree 评审状态</span>
-                    <span><Icon name="shield" size={14} />提交高危命令与 Push 审批</span>
-                    <span><Icon name="memory" size={14} />共识沉淀到共享记忆并导出 POLYLOGUE.md</span>
+                    <span><Icon name="branch" size={14} />真实合并验证与四组合冲突检测</span>
+                    <span><Icon name="shield" size={14} />账号级跨设备高风险审批</span>
+                    <span><Icon name="memory" size={14} />待复核审阅结论追踪</span>
                   </div>
                 </div>
               ) : (
@@ -426,6 +484,29 @@ function Workbench({ id }: { id: string }) {
                 ))
               )}
 
+              {/* 离线发件箱气泡（sending / queued / sent / failed） */}
+              {outbox.items.map((ob) => (
+                <div key={ob.client_id} className={`outbox-bubble ${ob.status}`}>
+                  <div className="row wrap">
+                    <b>{user?.name || '我'}</b>
+                    <span className="sp" />
+                    {ob.status === 'sending' && <span className="badge b-pri">发送中…</span>}
+                    {ob.status === 'queued' && <span className="badge b-warn">待发送 · 已存入发件箱</span>}
+                    {ob.status === 'sent' && <span className="badge b-ok">✓ 已发送</span>}
+                    {ob.status === 'failed' && <span className="badge b-red">✕ 发送失败</span>}
+                  </div>
+                  <p style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{ob.input.content}</p>
+                  {ob.status === 'failed' && (
+                    <div className="row wrap" style={{ marginTop: 6 }}>
+                      {ob.error && <span className="error-text">{ob.error}</span>}
+                      <span className="sp" />
+                      <button className="btn btn-quiet sm" onClick={() => outbox.remove(ob.client_id)}>删除</button>
+                      <button className="btn btn-pri sm" onClick={() => outbox.retry(ob)}>重试发送</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+
               {b.events.slice(-3).map((ev) => (
                 <div key={ev.id} className="room-event-pill">
                   <Icon name="bolt" size={11} />
@@ -442,7 +523,7 @@ function Workbench({ id }: { id: string }) {
             agents={s.agents}
             files={b.files}
             team
-            disabled={b.conn.status === 'closed'}
+            disabled={b.conn.status === 'closed' && outbox.online}
             budgetExceeded={s.budget_exceeded}
             autoReply={s.policy?.auto_reply}
             attached={attached}
@@ -454,30 +535,44 @@ function Workbench({ id }: { id: string }) {
           />
         </main>
 
-        {/* 右侧协作抽屉：Worktree / 共享记忆 / 审批与节点 / Agent / 成员 */}
+        {/* 右侧协作抽屉：工作副本（A+B） / 请人验收（C） / 记忆 / 审批 / Agent / 成员 */}
         {rightOpen && (
           <aside className="wb-right" aria-label="协作抽屉">
             <div className="dtabs" role="tablist">
-              <button className={`dtab ${tab === 'worktree' ? 'on' : ''}`} onClick={() => setTab('worktree')}>Worktree</button>
-              <button className={`dtab ${tab === 'memory' ? 'on' : ''}`} onClick={() => setTab('memory')}>记忆</button>
+              <button className={`dtab ${tab === 'worktree' ? 'on' : ''}`} onClick={() => setTab('worktree')}>工作副本</button>
+              <button className={`dtab ${tab === 'verify' ? 'on' : ''}`} onClick={() => setTab('verify')}>验收</button>
               <button className={`dtab ${tab === 'approvals' ? 'on' : ''}`} onClick={() => setTab('approvals')}>
                 审批{pendingApprovals.length > 0 && <span className="q-badge">{pendingApprovals.length}</span>}
               </button>
+              <button className={`dtab ${tab === 'memory' ? 'on' : ''}`} onClick={() => setTab('memory')}>记忆</button>
               <button className={`dtab ${tab === 'agents' ? 'on' : ''}`} onClick={() => setTab('agents')}>Agent</button>
               <button className={`dtab ${tab === 'people' ? 'on' : ''}`} onClick={() => setTab('people')}>成员</button>
-              <button className="icon-btn xs show-m" style={{ marginLeft: 'auto', flexShrink: 0 }} title="关闭抽屉" onClick={() => setRightOpen(false)}><Icon name="x" size={13} /></button>
+              <button className="icon-btn xs show-m" style={{ marginLeft: 'auto', flexShrink: 0 }} aria-label="关闭抽屉" title="关闭抽屉" onClick={() => setRightOpen(false)}><Icon name="x" size={13} /></button>
             </div>
 
             <div className="wb-right-body">
               {tab === 'worktree' && (
                 <WorktreePanel
-                  sessionId={s.id}
-                  baseBranch={s.base_branch || 'main'}
+                  session={s}
                   worktrees={b.worktrees}
                   agents={s.agents}
                   myId={myId}
                   isOwner={isOwner}
+                  isSystemOwner={user?.role === 'owner'}
                   onUpdated={(wt) => b.apply({ type: 'worktree', worktree: wt })}
+                  onSessionUpdated={applySession}
+                  onRequestPrivateVerify={(wt) => { setPvPrefill(wt); setTab('verify') }}
+                />
+              )}
+
+              {tab === 'verify' && (
+                <PrivateVerifyPanel
+                  sessionId={s.id}
+                  members={s.members}
+                  worktrees={b.worktrees}
+                  myId={myId}
+                  prefillWorktree={pvPrefill}
+                  onClearPrefill={() => setPvPrefill(null)}
                 />
               )}
 
@@ -488,6 +583,7 @@ function Workbench({ id }: { id: string }) {
                   sessionId={s.id}
                   approvals={b.approvals}
                   roomLike={roomLike}
+                  roomMemberIds={roomMemberIds}
                   user={user}
                   onUpdated={(ap) => b.apply({ type: 'approval', approval: ap })}
                 />
@@ -510,7 +606,7 @@ function Workbench({ id }: { id: string }) {
                             <b style={{ fontSize: 12.5 }}>{a.name}</b>
                             <div className="faint" style={{ fontSize: 10.5 }}>{a.owner_name} · 扣 {a.owner_name} 额度</div>
                           </div>
-                          <button className="toggle sm" role="switch" aria-checked={a.state === 'active'}
+                          <button className="toggle sm" role="switch" aria-checked={a.state === 'active'} aria-label={`切换 ${a.name} 状态`}
                             disabled={!a.mine && !isOwner} onClick={() => setState(a.agent_id, a.state === 'active' ? 'paused' : 'active')} />
                         </div>
                         <div className="row" style={{ fontSize: 11 }}>
@@ -581,11 +677,12 @@ function Workbench({ id }: { id: string }) {
           onSaved={async (a) => { await refreshAgents(); if (editing === 'new') await addAgent(a.id) }} />
       )}
       {invite && (
-        <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) setInvite(null) }}>
-          <div className="sheet invite-sheet" role="dialog" aria-modal="true" aria-labelledby="inv-title">
+        <div className="scrim sheet-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) setInvite(null) }}>
+          <div className="sheet sheet-drawer invite-sheet" role="dialog" aria-modal="true" aria-labelledby="inv-title">
+            <div className="sheet-handle" aria-hidden />
             <div className="sheet-head"><h2 id="inv-title">邀请成员加入协作</h2><button className="icon-btn" onClick={() => setInvite(null)} aria-label="关闭"><Icon name="x" /></button></div>
             <div className="sheet-body">
-              <p className="muted">将 6 位邀请码发送给队友。他在大厅点「邀请码加入」即可带着自己的 Agent 进入房间。</p>
+              <p className="muted">将邀请码发送给队友。他在任务首页点「邀请码加入」即可带着自己的 Agent 进入房间。</p>
               <div className="invite-big mono">{invite.code}</div>
               <div className="invite-link">
                 <span className="mono">{invite.link}</span>

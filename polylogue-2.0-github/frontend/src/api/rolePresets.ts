@@ -9,8 +9,7 @@
  * 后端还没实现（返回 404/405）时退回浏览器本地存储，并标记 local=true 提示用户。
  */
 import { req } from './client'
-
-const USE_MOCK = import.meta.env.VITE_MOCK !== '0'
+import { USE_MOCK } from './config'
 
 export interface RolePreset {
   id: string

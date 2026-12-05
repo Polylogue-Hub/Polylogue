@@ -61,7 +61,7 @@ export interface WorkspaceApi {
   session(id: string): Promise<Session>
   renameSession(id: string, title: string): Promise<Session>
   updateSession(id: string, patch: SessionPatchInput): Promise<Session>
-  deleteSession(id: string): Promise<void>
+  deleteSession(id: string, confirmPassword?: string): Promise<void>
   joinSession(code: string): Promise<Session>
   createInvite(sessionId: string): Promise<SessionInvite>
   removeMember(sessionId: string, userId: string): Promise<Session>
@@ -163,7 +163,7 @@ export const httpWorkspace: WorkspaceApi = {
   session: (id) => req('GET', `/api/sessions/${enc(id)}`),
   renameSession: (id, title) => req('PATCH', `/api/sessions/${enc(id)}`, { title }),
   updateSession: (id, patch) => req('PATCH', `/api/sessions/${enc(id)}`, patch),
-  deleteSession: (id) => req('DELETE', `/api/sessions/${enc(id)}`),
+  deleteSession: (id, confirmPassword) => req('DELETE', `/api/sessions/${enc(id)}${confirmPassword ? '?confirm=true' : ''}`, confirmPassword ? { confirm_password: confirmPassword } : undefined),
   joinSession: (code) => req('POST', '/api/sessions/join', { code }),
   createInvite: (id) => req('POST', `/api/sessions/${enc(id)}/invites`),
   removeMember: (id, userId) => req('DELETE', `/api/sessions/${enc(id)}/members/${enc(userId)}`),
