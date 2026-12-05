@@ -1,0 +1,7 @@
+**
+!deploy
+!deploy/Dockerfile
+!deploy/Caddyfile
+!frontend
+!frontend/dist
+!frontend/dist/**
