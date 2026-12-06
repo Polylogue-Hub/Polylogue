@@ -177,6 +177,7 @@ class Supervisor:
         if beat.lost.is_set():
             return
         try:
+            sink.finish()
             while beat.rejection is None and sink.pending():
                 beat.flush()
             if beat.rejection is not None:

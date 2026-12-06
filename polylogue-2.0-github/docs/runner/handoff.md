@@ -1,0 +1,161 @@
+# Runner 开发交接说明
+
+> 写给：接手实现工作的 Fable（替代 GPT Astra 6.2）
+> 写于：2026-12-06；第三轮验收后更新
+
+先读 [phase1-plan.md](phase1-plan.md)，它是第一阶段的方案、协议契约和验收标准。本文只补充方案里没有的东西：分工、当前进度、待修问题、这台电脑上实测出来的环境事实。
+
+## 1. 分工
+
+| 角色 | 谁 | 做什么 |
+| --- | --- | --- |
+| 实现 | 你 | 改代码、写测试、修问题、提交 |
+| 规划与审查 | 另一个 Fable 会话 | 写方案、独立验收，不改代码 |
+| 交叉验证 | GPT Astra 6.2 | 只在关键节点由项目负责人安排，补同模型审查的盲区 |
+
+规则沿用方案第 0 节：
+
+- 一个任务或一轮修复对应一个提交。提交说明写清做了什么、测试命令和结果、与方案不一致的地方及原因。
+- 方案第 6 节的协议是双方契约。要改接口，先改方案文档并在提交说明里标注「偏离」。
+- 没实测过的不要写成已验证。上一任在提交说明里如实写了「A8 未通过」，这个习惯请保持。
+- 实现和审查现在是同一个模型，容易有相同的盲区。审查方会更依赖实测，你这边也请多跑真实路径，少靠读代码下结论。
+
+## 2. 仓库与现场
+
+| 项 | 位置 |
+| --- | --- |
+| 工作仓库（你接手的） | `C:\Users\17496\Documents\Codex\2026-12-06\new-chat-2\Polylogue`，代码在 `polylogue-2.0-github/` |
+| 分支 | `feat/runner-phase1`。`da922ca` 之后是流式增量的修复，本文件随它入库 |
+| 远端 | `origin` = `Polylogue-Hub/Polylogue`。本分支的提交尚未推送，推送前先问项目负责人 |
+| 上一任的临时文件 | 同级的 `..\work\`，含它的测试日志，可以不管 |
+| 审查方的目录 | `C:\Users\17496\polylogue-src\review\`，只读参考，不要在里面改东西 |
+| 审查证据 | `review\a8\data\`：`run1`–`run4.json`（第一轮）、`fix1.json`、`fix2.json`、`patch-plain.jsonl`（第二轮）、`r3.json`（第三轮） |
+| 审查用的脚本 | `review\a8\scripts\`：`setup.py`、`run.py`、`turn.py`、`test_repro.py` 等，可以照着搭真实验收环境 |
+
+提交历史：`4301b3d` 是方案；`8cb0ef1`…`25c7a6c` 是 T1–T10；`fdace7a` 是第一轮验收后的修复；`c3ac6be`、`da922ca` 是第二轮验收后的修复。
+
+## 3. 验收进度
+
+第一阶段的 10 项标准（方案第 13 节）。第三轮验收针对 `da922ca`，其后的修复尚未复验：
+
+| 项 | 状态 |
+| --- | --- |
+| A1–A7、A10 | 通过 |
+| A8 真实 Codex | README 提交已验证通过；真实 `fileChange` 事件在本机无法取得（见 5.3），待换设备补录 |
+| A9 路径与令牌脱敏 | 持久事件通过；流式增量的泄漏已修复（见 4.1），待审查方复验 |
+
+已确认修好的问题：
+
+| 问题 | 提交 |
+| --- | --- |
+| 事件被拒后以 `protocol_error` 收尾、Codex 错误信息规整、空 reasoning 不再上报、守护进程与租约回收循环的异常保护、持久事件的路径脱敏、旧 Windows ACL 修复 | `fdace7a` |
+| ACL 修复在 Git Bash 下崩溃（系统工具改用绝对路径） | `c3ac6be` |
+| 成功回合的真实回放夹具与回放测试 | `da922ca` |
+
+已修复、待复验的问题（都在引入本文件的那个提交里，即 `da922ca` 的下一个提交）：
+
+| 问题 | 说明 |
+| --- | --- |
+| 流式增量里泄漏 worktree 路径和令牌 | 见 4.1 |
+| 超过 8000 字符的增量先截断后清洗，截断点落在路径中间时同样泄漏 | 实现方自查发现，同一提交修复 |
+| 清理 PowerShell 路径的正则指数级回溯 | 实现方自查发现。四反斜杠写法、比 worktree 再深三层的路径清洗一次要 12.7 秒，每深一层慢 8 倍，足以拖过 60 秒租约。同一提交修复 |
+
+## 4. 待你处理
+
+### 4.1 流式增量里泄漏 worktree 路径（已修复，待复验）
+
+- 现象：第三轮真实运行中，房间 WebSocket 收到一帧 `agent_run_delta`，文本是 `:/Users/<用户名>/.polylogue-runner/worktrees/a[redacted]`，下一帧是 `un_<运行 id>/README.md)，`。入库的持久事件是干净的，只有实时增量泄漏，但增量会广播给房间全员。证据在 `review\a8\data\r3.json` 的第 23、24 帧。
+- 位置：`runner/polylogue_runner/protocol.py` 的 `Buffer.batch()`。
+- 原因：路径被拆在多次发送之间时，旧代码把本批末尾可能是路径开头的片段替换成 `[redacted]` 并丢弃；剩余部分在下一批到达时已经没有开头，任何规则都匹配不上，就原样发出。令牌走同一段逻辑，同样受影响。
+- 修复后的行为：
+  - 一批文本末尾如果可能是某个密钥（令牌或任一种路径写法）的开头，这段尾巴不发出也不丢弃，原样留在缓冲里，和下一批拼接后再判断。
+  - 尾巴保持未清洗状态。主目录路径是 worktree 路径的开头，提前把主目录换成 `~` 会让 worktree 规则再也匹配不上。
+  - 完整的密钥如果跨在切分点上，整个留到下一批。
+  - item 结束（`item.completed`）或运行收尾（`Buffer.finish()`，由 `Supervisor.execute` 调用）时，剩余尾巴清洗后发出。
+  - 只剩保留的尾巴时 `pending()` 和 `deltas_due()` 为假，心跳不会空发，收尾的排空循环也不会卡住。
+- 测试（`runner/tests/test_protocol.py`）：
+  - worktree 路径和主目录路径各四种写法（原生、双反斜杠、四反斜杠、正斜杠）加令牌，共 9 种密钥。每种都测文本内每一个单切分点、逐字符发送、100 组随机多切分点。
+  - 交接文档原来给的三段切分单独有一项测试。
+  - 这些测试在修复前的代码上全部失败。
+- 没有做的验证：没有用真实 Codex 重跑。真实运行的切分点不可控，上一轮两次真实运行都没切在路径中间。
+- 已知的遗留：PowerShell 可执行文件路径（如 `C:\Program Files\PowerShell\7\pwsh.exe`）如果被拆在两批之间，目录部分会原样出现在增量里。这个目录不含用户名（主目录下的安装位置会被主目录规则覆盖），没有处理。
+
+### 4.2 `fileChange` 与命令输出增量的真实帧
+
+本机取不到（见 5.3）。`da922ca` 的提交说明和 `runner/README.md` 已如实写明。等有补丁工具可用的设备（macOS 或 Linux）时，用 `python -m tests.record_codex_fixture --require-file-change` 补录。现在不用处理。
+
+### 4.3 已决定本阶段不做
+
+运行状态为 `succeeded` 但 `no_changes: true` 的情况（Agent 说自己没做成，回合却正常结束）在界面上和真正成功没有区别。项目负责人已决定第一阶段不修，不要动。
+
+### 4.4 本文档入库
+
+已随 4.1 的修复一并提交。
+
+## 5. 这台电脑上的环境事实
+
+这些都是实测得到的，重新踩一遍要花不少时间和 Codex 额度。
+
+### 5.1 工具版本
+
+Windows 11；Python 3.14.6；Git 2.55；Codex CLI 0.144.5（ChatGPT 账号登录）；Claude Code 2.1.334；Node 与 Docker 均已安装。
+
+### 5.2 Codex 模型
+
+`~/.codex/config.toml` 里的默认模型是 `gpt-6.2-sol`，但这个账号用不了，回合会以 `model_not_found` 失败。下发运行时要显式传 `model: "gpt-5.6-luna"`（`model/list` 返回的唯一可用模型）。
+
+### 5.3 Codex 的 Windows 沙箱
+
+- `workspace-write` 可用：`windowsSandbox/readiness` 返回 `ready`，`thread/start` 返回 `workspaceWrite`。
+- 沙箱要求目标目录的 ACL 里有当前用户的显式授权。Python 3.13+ 的 `mkdir(mode=0o700)` 在 Windows 上会生成只含 SYSTEM、Administrators、OWNER RIGHTS 的受保护 ACL，沙箱进不去，命令会落到 PowerShell 安装目录。这是第一轮 A8 失败的根因。
+- `apply_patch` 在本机沙箱里必然失败，并且 Codex 全程不发出 `fileChange` 帧。绕开 Runner、直接在普通仓库里跑 Codex 也是如此，所以这是 Codex 侧的限制。Codex 会自己改用 shell 命令写文件，事件里只有 `agent_message` 和 `command` 两种。
+- Codex 会加载用户级配置：`~/.codex/AGENTS.md` 和若干 MCP 服务。
+
+### 5.4 网络与代理
+
+系统代理是 `127.0.0.1:7890`。`urllib` 会自动绕过本机地址，所以 Runner 连本地后端没有问题；`httpx` 默认走代理，测本地服务要加 `trust_env=False`，`curl` 要加 `--noproxy '*'`。访问 GitHub 时断时续，克隆大仓库可能失败。
+
+### 5.5 终端差异
+
+Git Bash 的 `PATH` 把 Git 自带的 Unix 工具放在 System32 之前（`c3ac6be` 修的崩溃就是这么来的）。系统自身的 `PATH` 里 System32 排第一，普通 PowerShell 不受影响。两种终端都有人用，涉及系统命令时两边都要测。
+
+Git Bash 里中文输出到控制台会乱码，这只是显示问题，数据本身是对的；需要看中文时设 `PYTHONIOENCODING=utf-8`。
+
+### 5.6 仓库设置
+
+本机 `core.autocrlf` 为 true，检出的文本文件是 CRLF。Codex 写出的文件是 LF。
+
+## 6. 怎么跑测试
+
+在 `polylogue-2.0-github/` 下：
+
+```powershell
+cd backend;  python -m pytest -q        # 需要后端依赖，见下
+cd runner;   python -m unittest -q
+cd node;     python -m unittest -q
+cd frontend; npm ci; npm run typecheck; npm run build
+```
+
+本机全局 Python 没有装 pytest 和后端依赖。后端测试用审查方已装好依赖的解释器：`C:\Users\17496\polylogue-src\review\venv\Scripts\python.exe -m pytest -q`。
+
+`da922ca` 的基准（Git Bash 与 PowerShell 两种环境一致）：后端 69 项、Runner 17 项、节点 3 项通过，前端类型检查与构建通过。流式增量修复之后 Runner 是 23 项，其余不变。
+
+上一任在自己的沙箱里有 10 项后端测试失败（`test_merge_verify_wp3`、`test_intent_wp4`、`test_reviews_wp6`，都是 `git clone --mirror` 本地路径失败）。那是它的沙箱环境问题，在这台电脑的正常终端里全部通过，不是代码缺陷。
+
+## 7. 真实验收（A8）的做法
+
+审查方用的流程，脚本都在 `review\a8\scripts\`：
+
+1. 本地起后端：`LLM_MODE=fake`，指定临时的 `DATABASE_PATH` 和 `WORKBENCH_DATA`，`uvicorn app.main:app --host 127.0.0.1 --port 8765`。
+2. `setup.py` 注册用户（邀请码 `TABLE2`）、建房间并开始、创建 Runner 拿到令牌。
+3. 写入 Runner 配置。`login` 用 `getpass` 读令牌，无法用管道喂入，脚本里直接调 `Config().save()` 等效替代。
+4. `workspace add` 一个临时 Git 仓库，`doctor`，然后 `run`。
+5. `run.py` 连房间 WebSocket、下发运行、记录全部帧，最后核对任务分支上的提交和 diff。
+
+每次真实运行消耗 Codex 额度，一次简单任务大约 6–10 万输入 token（大部分命中缓存）。测完删除 `~/.polylogue-runner`，里面有测试令牌。
+
+## 8. 之后的阶段
+
+第一阶段通过后依次是：② Git 权威仓库与分支管理 → ③ 多 Agent 协作机制 → ④ 多节点执行与通信 → ⑤ 集成测试与稳定性验证。每个阶段开始前审查方会在 `docs/runner/` 下给出对应的方案文档，不要提前实现后续阶段的内容。方案第 15 节列了第一阶段为后面预留的接口。
+
+阶段 2 开始前有一个已知的前置问题：`backend/Dockerfile` 没装 git 和 docker，推荐的 Docker 部署下合并验证跑不起来。
