@@ -3,6 +3,8 @@ import { USE_MOCK } from './config'
 import { _setV12Impl, httpV12, type V12Api } from './v12client'
 import { httpWorkspace, type WorkspaceApi } from './workspace'
 
+import { httpRunner } from './runner'
+export let runnerApi = httpRunner
 export { USE_MOCK }
 export let api: Api = httpApi
 /** 合作工作台 API */
@@ -16,11 +18,13 @@ export let v12: V12Api = httpV12
  */
 export async function initApi(): Promise<void> {
   if (USE_MOCK) {
-    const [m, wm, vm] = await Promise.all([
+    const [m, wm, vm, rm] = await Promise.all([
       import('./mock'),
       import('./workspaceMock'),
       import('./v12Mock'),
+      import('./runnerMock'),
     ])
+    runnerApi = rm.runnerMock
     api = m.mockApi
     ws = wm.workspaceMock
     v12 = vm.mockV12

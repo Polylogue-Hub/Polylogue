@@ -875,9 +875,81 @@ export interface ApprovalSyncedEvent {
   message: string
 }
 
+export interface Runner {
+  id: string
+  name: string
+  owner_id: string
+  online: boolean
+  revoked_at: string | null
+  drivers: { name: string; available: boolean; version: string | null }[]
+  workspaces: { id: string; name: string; default_branch: string }[]
+}
+
+export interface RunInput {
+  runner_id: string
+  workspace_id: string
+  driver: string
+  prompt: string
+  base_ref?: string
+  model?: string
+  mode?: 'read_only' | 'workspace_write'
+  timeout_s?: number
+  client_id?: string
+}
+
+export interface AgentRun {
+  id: string
+  session_id: string
+  runner_id: string
+  created_by: string
+  created_at: string
+  runner_name: string
+  workspace_name: string
+  prompt: string
+  driver: string
+  work_branch: string
+  status: 'queued' | 'claimed' | 'running' | 'succeeded' | 'cancelled' | 'failed'
+  last_seq: number
+  events_truncated: boolean
+  cancel_requested_at: string | null
+  error: { code: string; message: string } | null
+  result: { base_sha: string; head_sha: string; work_branch: string; commits: number; no_changes: boolean
+    files_changed: number; additions: number; deletions: number; diff_preview: string; final_message: string } | null
+}
+
+export interface AgentRunItem {
+  id: string
+  kind: string
+  status: string
+  title: string
+  text?: string | null
+  command?: string | null
+  output_tail?: string | null
+  exit_code?: number | null
+  files?: { path: string; change: string }[] | null
+}
+
+export interface AgentRunEvent {
+  seq: number
+  at: string
+  type: string
+  item?: AgentRunItem
+  message?: string
+  status?: AgentRun['status']
+  request?: { kind: string; decision: string }
+  usage?: { input_tokens: number; output_tokens: number }
+}
+
+export type RunnerEvent =
+  | { type: 'agent_run'; agent_run: AgentRun }
+  | { type: 'agent_run_event'; agent_run_id: string; event: AgentRunEvent }
+  | { type: 'agent_run_delta'; agent_run_id: string; item_id: string; channel: 'text' | 'output'; text: string }
+
 export type SessionEvent =
+  | RunnerEvent
   | {
       type: 'snapshot'
+      agent_runs?: AgentRun[]
       session: Session
       posts: Post[]
       tasks: Task[]

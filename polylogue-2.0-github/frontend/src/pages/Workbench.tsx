@@ -1,3 +1,4 @@
+import { AgentRunPanel } from '../components/AgentRunPanel'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
@@ -33,7 +34,7 @@ import { useSession } from '../state/session'
 import { useToast } from '../state/toast'
 import { useBench, useWorkspace } from '../state/workspace'
 
-type DrawerTab = 'worktree' | 'verify' | 'memory' | 'approvals' | 'agents' | 'people'
+type DrawerTab = 'runs' | 'worktree' | 'verify' | 'memory' | 'approvals' | 'agents' | 'people'
 
 const APPROVAL_LABEL: Record<ApprovalMode, string> = {
   every_command: '全部审批',
@@ -539,6 +540,7 @@ function Workbench({ id }: { id: string }) {
         {rightOpen && (
           <aside className="wb-right" aria-label="协作抽屉">
             <div className="dtabs" role="tablist">
+              <button className={`dtab ${tab === 'runs' ? 'on' : ''}`} onClick={() => setTab('runs')}>运行</button>
               <button className={`dtab ${tab === 'worktree' ? 'on' : ''}`} onClick={() => setTab('worktree')}>工作副本</button>
               <button className={`dtab ${tab === 'verify' ? 'on' : ''}`} onClick={() => setTab('verify')}>验收</button>
               <button className={`dtab ${tab === 'approvals' ? 'on' : ''}`} onClick={() => setTab('approvals')}>
@@ -551,6 +553,8 @@ function Workbench({ id }: { id: string }) {
             </div>
 
             <div className="wb-right-body">
+              {tab === 'runs' && <AgentRunPanel key={s.id} room={s} userId={myId} runs={b.agentRuns}
+                subscribe={b.subscribeRuns} version={b.snapshotVersion} />}
               {tab === 'worktree' && (
                 <WorktreePanel
                   session={s}
