@@ -53,6 +53,10 @@ class Store:
                 room TEXT NOT NULL, seq INTEGER NOT NULL, value TEXT NOT NULL,
                 PRIMARY KEY (room, seq)
             );
+            CREATE TABLE IF NOT EXISTS agent_run_events (
+                run_id TEXT NOT NULL, seq INTEGER NOT NULL, value TEXT NOT NULL,
+                PRIMARY KEY (run_id, seq)
+            );
             CREATE TABLE IF NOT EXISTS charges (
                 id INTEGER PRIMARY KEY, date TEXT NOT NULL, room TEXT NOT NULL,
                 member TEXT NOT NULL, user TEXT NOT NULL, amount INTEGER NOT NULL,
@@ -190,6 +194,22 @@ class Store:
         return [json.loads(row[0]) for row in self.conn.exec_driver_sql(
             "SELECT value FROM messages WHERE room=? AND seq>? ORDER BY seq", (room, last_seq),
         )]
+
+    @serialized
+    def append_run_event(self, run_id, event):
+        self.conn.exec_driver_sql("INSERT INTO agent_run_events VALUES (?, ?, ?)",
+                                  (run_id, event["seq"], json.dumps(event, ensure_ascii=False)))
+
+    @serialized
+    def run_events(self, run_id, after_seq=0, limit=200):
+        rows = self.conn.exec_driver_sql(
+            "SELECT value FROM agent_run_events WHERE run_id=? AND seq>? ORDER BY seq LIMIT ?",
+            (run_id, after_seq, limit))
+        return [json.loads(row[0]) for row in rows]
+
+    @serialized
+    def delete_run_events(self, run_id):
+        self.conn.exec_driver_sql("DELETE FROM agent_run_events WHERE run_id=?", (run_id,))
 
     @serialized
     def put_message(self, message):
