@@ -133,3 +133,140 @@ async def complete(ident: str, data: m.Complete, request: Request):
     answer = update(request, ident, data, s.complete)
     request.app.state.runner_hub.wake(answer["runner_id"])
     return answer
+
+
+
+def audit(db, user, action, target, ident):
+    db.append_audit(actor_id=user["id"], actor_name=user["name"], actor_role=user_role(user),
+                    action=action, target_type=target, target_id=ident)
+
+
+@runner_router.post("/runners", status_code=201)
+async def register(data: m.Register, request: Request, user=Depends(current_user)):
+    db = request.app.state.db
+    with db.transaction():
+        if sum(r["owner_id"] == user["id"] and not r["revoked_at"] for r in db.list(s.RUNNERS)) >= 5:
+            raise ApiError(409, "too_many_runners", "Five active devices allowed")
+        ident = new_id("rn")
+        token = ident + "." + secrets.token_urlsafe(32)
+        runner = dict(id=ident, name=data.name, owner_id=user["id"], owner_name=user["name"],
+                      created_at=now().isoformat(), revoked_at=None, last_seen_at=None, protocol=1,
+                      runner_version=None, device=None, drivers=[], workspaces=[], slots=1,
+                      _token_hash=session_hash(token))
+        require_can(user, "runner.manage", runner=runner)
+        db.put(s.RUNNERS, ident, runner)
+        audit(db, user, "runner.create", "runner", ident)
+    return dict(runner=dict(public(runner), online=False), token=token)
+
+
+@runner_router.get("/runners")
+async def mine(request: Request, user=Depends(current_user)):
+    from .permissions import can
+    return [dict(public(r), online=s.online(r, now())) for r in request.app.state.db.list(s.RUNNERS)
+            if can(user, "runner.manage", runner=r)]
+
+
+@runner_router.delete("/runners/{ident}", status_code=204)
+async def revoke(ident: str, request: Request, user=Depends(current_user)):
+    db, notices, instant = request.app.state.db, [], now()
+    with db.transaction():
+        runner = db.get(s.RUNNERS, ident)
+        require_can(user, "runner.manage", runner=runner)
+        if not runner["revoked_at"]:
+            db.put(s.RUNNERS, ident, dict(runner, revoked_at=instant.isoformat()))
+            for run in db.list(s.RUNS):
+                if run["runner_id"] == ident and run["status"] in s.ACTIVE:
+                    s.fail(db, run, "runner_revoked", instant, notices)
+            audit(db, user, "runner.revoke", "runner", ident)
+    publish(request, notices)
+    request.app.state.runner_hub.wake(ident)
+    return Response(status_code=204)
+
+
+ROOM = "/sessions/{rid}/agent-runs"
+
+
+def room_access(db, rid, user):
+    room = db.get("wb_rooms", rid)
+    require_can(user, "agent_run.view", room=room)
+    return room
+
+
+def room_run(db, rid, ident):
+    run = db.get(s.RUNS, ident)
+    if not run or run["session_id"] != rid:
+        raise ApiError(404, "not_found", "Unknown run in room")
+    return run
+
+
+@runner_router.post(ROOM, status_code=201)
+async def create_run(rid: str, data: m.Create, request: Request, user=Depends(current_user)):
+    from .merge_verify import MergeBlocked, normalize_branch_ref
+    from .workbench_api import require_active
+    db, notices, instant = request.app.state.db, [], now()
+    with db.transaction():
+        room = require_active(room_access(db, rid, user))
+        runs = db.room_records(s.RUNS, rid)
+        if data.client_id:
+            for run in runs:
+                if run["created_by"] == user["id"] and run["client_id"] == data.client_id:
+                    return public(run)
+        runner = db.get(s.RUNNERS, data.runner_id)
+        require_can(user, "agent_run.create", room=room, runner=runner)
+        if not s.online(runner, instant):
+            raise ApiError(409, "runner_offline", "Device is offline")
+        if not any(d["name"] == data.driver and d["available"] for d in runner["drivers"]):
+            raise ApiError(400, "driver_unavailable", "Driver unavailable")
+        workspace = next((w for w in runner["workspaces"] if w["id"] == data.workspace_id), None)
+        if not workspace:
+            raise ApiError(400, "workspace_unknown", "Unknown workspace")
+        try:
+            branch = normalize_branch_ref(data.base_ref or room.get("base_branch") or "main").removeprefix("refs/heads/")
+        except MergeBlocked as exc:
+            raise ApiError(400, "invalid_branch", "Invalid Git branch") from exc
+        if sum(r["status"] in s.ACTIVE for r in runs) >= 3:
+            raise ApiError(409, "too_many_runs", "Room already has three active runs")
+        spec = dict(driver=data.driver, model=data.model, prompt=data.prompt, base_ref=branch,
+                    policy=dict(mode=data.mode, timeout_s=data.timeout_s), client_id=data.client_id)
+        run = s.queued(db, room, user, runner, workspace, spec, instant, notices)
+        audit(db, user, "agent_run.create", "agent_run", run["id"])
+    publish(request, notices)
+    request.app.state.runner_hub.wake(data.runner_id)
+    return public(run)
+
+
+@runner_router.get(ROOM)
+async def list_runs(rid: str, request: Request, limit: int = Query(50, ge=1, le=200), user=Depends(current_user)):
+    db = request.app.state.db
+    room_access(db, rid, user)
+    return s.room_runs(db, rid, limit)
+
+
+@runner_router.get(ROOM + "/{ident}")
+async def detail(rid: str, ident: str, request: Request, user=Depends(current_user)):
+    db = request.app.state.db
+    room_access(db, rid, user)
+    return public(room_run(db, rid, ident))
+
+
+@runner_router.get(ROOM + "/{ident}/events")
+async def history(rid: str, ident: str, request: Request, after_seq: int = Query(0, ge=0),
+                  limit: int = Query(200, ge=1, le=500), user=Depends(current_user)):
+    db = request.app.state.db
+    room_access(db, rid, user)
+    run = room_run(db, rid, ident)
+    return dict(events=db.run_events(ident, after_seq, limit), status=run["status"], last_seq=run["last_seq"])
+
+
+@runner_router.post(ROOM + "/{ident}/cancel")
+async def cancel_run(rid: str, ident: str, request: Request, user=Depends(current_user)):
+    db, notices = request.app.state.db, []
+    with db.transaction():
+        room = room_access(db, rid, user)
+        run = room_run(db, rid, ident)
+        require_can(user, "agent_run.cancel", room=room, agent_run=run)
+        answer = s.cancel(db, run, user, now(), notices)
+        if notices:
+            audit(db, user, "agent_run.cancel", "agent_run", ident)
+    publish(request, notices)
+    return answer
