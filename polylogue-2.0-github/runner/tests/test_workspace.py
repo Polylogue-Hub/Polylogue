@@ -1,6 +1,10 @@
+import os
 from pathlib import Path
+import re
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 
 from polylogue_runner.config import Config
 from polylogue_runner.workspace import Workspaces, WorkspaceError, git
@@ -47,3 +51,23 @@ class WorkspaceTests(TestCase):
         self.ws.cleanup()
         self.assertFalse(tree.path.exists())
         self.assertNotIn(str(tree.path), git(self.repo, "worktree", "list").stdout)
+
+
+    @skipUnless(os.name == "nt" and sys.version_info >= (3, 13), "Windows protected DACL regression")
+    def test_repairs_legacy_runner_directories(self):
+        ident = subprocess.check_output(["whoami", "/user", "/fo", "csv", "/nh"])
+        sid = re.search(rb'S-1-(?:[0-9]+-)*[0-9]+', ident)[0].decode()
+        home = self.config.home.with_name("legacy")
+        home.mkdir(mode=0o700)
+        config = Config(home)
+        config.save()
+        workspace = Workspaces(config)
+        workspace.root.mkdir(mode=0o700)
+        with workspace.lock():
+            workspace.cleanup()
+        for path in (home, workspace.root):
+            saved_acl = home.parent / "acl.txt"
+            subprocess.run(["icacls", str(path), "/save", str(saved_acl)], check=True, capture_output=True)
+            acl = saved_acl.read_text("utf-16-le").lstrip("\ufeff")
+            alias = "LA" if sid.endswith("-500") else sid
+            self.assertRegex(acl, rf"\(A;[^;]*OI[^;]*CI[^;]*;FA;;;{alias}\)")

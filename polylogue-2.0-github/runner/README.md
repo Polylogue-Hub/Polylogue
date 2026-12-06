@@ -19,7 +19,7 @@ python -m polylogue_runner run
 
 远程连接使用 HTTPS。本地测试可执行 `login --server http://127.0.0.1:8000 --local-http`。网关启用 Basic 认证时，在启动 Runner 的终端中设置 `POLYLOGUE_GATEWAY_USER` 和 `POLYLOGUE_GATEWAY_PASSWORD`。设备令牌只通过专用请求头发送。
 
-配置保存于 `~/.polylogue-runner/config.json`，包含设备令牌和本机工作区路径。POSIX 使用 0600，Windows 依赖当前用户目录的 ACL。服务端接收工作区 ID、显示名和默认分支。撤销设备后，令牌立即失效。
+配置保存于 `~/.polylogue-runner/config.json`，包含设备令牌和本机工作区路径。POSIX 使用 0600。Windows 依赖当前用户目录的 ACL，Runner 启动时会修复自己目录中当前用户的可继承权限，使 Codex 沙箱可以进入任务工作区。服务端接收工作区 ID、显示名和默认分支。撤销设备后，令牌立即失效。
 
 ## 行为与恢复
 
@@ -43,3 +43,9 @@ mock:{"steps":[{"write":"notes.txt","content":"partial result"},{"sleep":30}]}
 ```
 
 `run --once` 检查队列一次，处理已排队任务后退出。`mock` 的 command 步骤只生成模拟事件。真实 Codex 验收见 [第一阶段方案第 13 节](../docs/runner/phase1-plan.md)。回放样本来自 Windows 上的 Codex 0.144.5，保留了实际观测到的失败回合，并移除了机器和会话标识。
+
+录制成功回合时，请在已登录 Codex、支持 Windows 工作区写入沙箱的环境中，从 `runner/` 执行以下命令。录制工具使用临时 Git 仓库，要求真实 `fileChange` 通知和 README 提交均存在才写出成功回放。
+
+```powershell
+python -m tests.record_codex_fixture --output tests/fixtures/codex-success-windows.jsonl
+```

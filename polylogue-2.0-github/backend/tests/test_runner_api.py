@@ -1,6 +1,12 @@
+import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
 
+from app import runner_service as s
+from app.runner_api import recycle
 from app.auth import session_hash
 from test_workbench import WorkbenchTestCase
 
@@ -60,3 +66,16 @@ class RunnerUserTests(WorkbenchTestCase):
         self.assertEqual(self.request("DELETE", "/api/runners/"+spec["runner_id"], self.owner).status_code, 403)
         self.ok("DELETE", "/api/runners/"+spec["runner_id"], self.alice)
         self.assertEqual(self.client.post("/api/runner/v1/hello", headers=headers, json=hello).status_code, 401)
+
+
+class RunnerRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_recovery_retries_after_sweep_failure(self):
+        state = SimpleNamespace(db=object(), workbench=Mock())
+        notice = {"type": "agent_run"}
+        with patch.object(s, "reap", side_effect=[ValueError("bad clock"), [("room", notice)]]) as reap:
+            with patch("app.runner_api.asyncio.sleep", side_effect=[None, asyncio.CancelledError()]):
+                with self.assertLogs("app.runner_api", level="ERROR"):
+                    with self.assertRaises(asyncio.CancelledError):
+                        await recycle(state)
+        self.assertEqual(reap.call_count, 2)
+        state.workbench.send.assert_called_once_with("room", notice)

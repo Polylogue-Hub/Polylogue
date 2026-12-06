@@ -1,3 +1,4 @@
+import logging
 from dataclasses import asdict
 import platform
 import threading
@@ -9,11 +10,20 @@ from .drivers.base import RunSpec, DriverOutcome
 from .protocol import Buffer
 
 
+logger = logging.getLogger(__name__)
+
+
+def lease_unavailable(error):
+    return error.code in {"runner_token", "lease_lost", "run_closed"}
+
+
 class Heartbeat:
     def __init__(self, client, ident, lease, buffer, interval):
         self.client, self.prefix = client, f"agent-runs/{ident}/"
         self.token, self.ttl = lease["fencing_token"], lease["ttl_s"]
         self.buffer, self.interval = buffer, interval
+        self.acked = 0
+        self.rejection = None
         self.cancel = threading.Event()
         self.lost = threading.Event()
         self.stop = threading.Event()
@@ -32,9 +42,22 @@ class Heartbeat:
 
     def flush(self):
         sent = time.monotonic()
-        reply = self.post("events", self.buffer.batch(self.token))
+        empty = dict(fencing_token=self.token, events=[], deltas=[])
+        if self.rejection is None:
+            try:
+                reply = self.post("events", self.buffer.batch(self.token))
+            except RemoteError as exc:
+                if lease_unavailable(exc) or not 400 <= exc.status < 500:
+                    raise
+                self.rejection = exc
+                # Ask the service for the accepted sequence, including any batch
+                # committed before its response was lost. Never replay rejected data.
+                reply = self.post("events", empty)
+        else:
+            reply = self.post("events", empty)
         self.deadline = sent + reply["lease_ttl_s"]
-        self.buffer.ack(reply["acked_client_seq"])
+        self.acked = reply["acked_client_seq"]
+        self.buffer.ack(self.acked)
         if reply["cancel_requested"]:
             self.cancel.set()
 
@@ -43,11 +66,17 @@ class Heartbeat:
             last = time.monotonic()
             while not self.stop.wait(min(self.interval, 0.2)):
                 elapsed = time.monotonic() - last
-                if (self.buffer.deltas_due() or (self.buffer.pending() and elapsed >= self.interval)
-                        or elapsed >= min(5, self.interval * 5)):
+                pending = self.rejection is None and (
+                    self.buffer.deltas_due() or self.buffer.pending() and elapsed >= self.interval)
+                if pending or elapsed >= min(5, self.interval * 5):
                     self.flush()
                     last = time.monotonic()
-        except Exception:
+        except RemoteError as exc:
+            if not lease_unavailable(exc):
+                logger.error("Runner heartbeat failed for %s: %s", self.prefix, exc)
+            self.lost.set()
+        except Exception as exc:
+            logger.error("Runner heartbeat failed for %s: %s", self.prefix, self.buffer.clean(str(exc)))
             self.lost.set()
 
     def close(self):
@@ -87,20 +116,27 @@ class Supervisor:
                     time.sleep(2)
                     continue
                 if claim["agent_run"]:
-                    self.execute(claim["agent_run"], claim["lease"])
+                    try:
+                        self.execute(claim["agent_run"], claim["lease"])
+                    except Exception as exc:
+                        if once:
+                            raise
+                        logger.error("Run %s could not finish: %s", claim["agent_run"]["id"], type(exc).__name__)
                 if once:
                     return
 
     def execute(self, run, lease):
         ident = run["id"]
-        location = self.workspace.location(ident)
-        sink = Buffer(self.client.token, location)
+        # Construct the sink before validating the checkout so a local setup
+        # error can still be reported with the current lease.
+        sink = Buffer(self.client.token, self.config.home / "worktrees" / ident)
         beat = Heartbeat(self.client, ident, lease, sink, self.interval)
         tree = handle = result = None
         outcome = DriverOutcome("failed", error=dict(code="internal", message="Run did not finish"))
         status = "failed"
         beat.thread.start()
         try:
+            location = self.workspace.location(ident)
             tree = self.workspace.prepare(run)
             driver = self.drivers.get(run["driver"])
             info = driver.probe() if driver else None
@@ -110,7 +146,7 @@ class Supervisor:
                 spec = RunSpec(ident, run["prompt"], run["model"], run["policy"]["mode"], run["policy"]["timeout_s"])
                 sink.emit("run.started", driver=info.name, driver_version=info.version, model=spec.model,
                           base_sha=tree.base_sha, work_branch=run["work_branch"])
-                if beat.cancel.is_set():
+                if beat.cancel.is_set() or beat.rejection is not None:
                     outcome = DriverOutcome("interrupted")
                 else:
                     handle = driver.start(spec, location, sink)
@@ -141,9 +177,13 @@ class Supervisor:
         if beat.lost.is_set():
             return
         try:
-            while sink.pending():
+            while beat.rejection is None and sink.pending():
                 beat.flush()
-            answer = sink.clean(dict(fencing_token=beat.token, last_client_seq=sink.seq, status=status,
+            if beat.rejection is not None:
+                status = "failed"
+                outcome = DriverOutcome("failed", error=dict(
+                    code="protocol_error", message=f"Runner events rejected: {beat.rejection}"))
+            answer = sink.clean(dict(fencing_token=beat.token, last_client_seq=beat.acked, status=status,
                                      error=outcome.error, usage=outcome.usage, result=result))
             if answer["error"]:
                 answer["error"]["message"] = answer["error"]["message"][-8000:]
@@ -151,11 +191,19 @@ class Supervisor:
                 result = answer["result"]
                 key = max(("diff_preview", "final_message"), key=lambda k: len(result[k]))
                 result[key] = result[key][:len(result[key]) // 2]
-            return beat.post("complete", answer)
+            try:
+                return beat.post("complete", answer)
+            except RemoteError as exc:
+                if lease_unavailable(exc) or not 400 <= exc.status < 500:
+                    raise
+                beat.flush()
+                return beat.post("complete", dict(
+                    fencing_token=beat.token, last_client_seq=beat.acked, status="failed",
+                    error=dict(code="protocol_error", message=f"Runner result rejected: {exc}"),
+                    usage=None, result=None))
         except RemoteError as exc:
-            if exc.status in {401, 409} and exc.code in {"runner_token", "lease_lost"}:
-                return
-            raise
+            if not lease_unavailable(exc):
+                raise
 
     @staticmethod
     def wait_for_driver(handle, spec, beat):
@@ -165,8 +213,9 @@ class Supervisor:
                 beat.lost.set()
                 handle.kill()
                 return DriverOutcome("interrupted")
+            protocol_failed = beat.rejection is not None
             timed_out = time.monotonic() >= deadline
-            if timed_out or beat.cancel.is_set():
+            if protocol_failed or timed_out or beat.cancel.is_set():
                 handle.interrupt()
                 grace = time.monotonic() + 10
                 while not beat.lost.is_set() and time.monotonic() < grace:

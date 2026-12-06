@@ -1,12 +1,33 @@
 from collections import deque
+from pathlib import Path
+import re
 from time import monotonic
 import threading
 from .client import encode
 
 
+_SEP = r"[\\/]+"
+_POWERSHELL = re.compile(
+    rf"\b[A-Z]:{_SEP}(?:[^\\/\r\n\"'<>|;&]*{_SEP})*?(pwsh\.exe|powershell\.exe)\b", re.IGNORECASE
+)
+
+
+def path_spellings(path):
+    native = str(path)
+    escaped = native.replace("\\", "\\\\")
+    return sorted({native, escaped, escaped.replace("\\", "\\\\"), path.as_posix()},
+                  key=len, reverse=True)
+
+
 class Buffer:
     def __init__(self, token, path):
-        self.secrets = [(token, "[redacted]"), (str(path), "."), (path.as_posix(), ".")]
+        self.token = token
+        paths = [(p, ".") for p in path_spellings(path)]
+        paths.extend((p, "~") for p in path_spellings(Path.home()))
+        windows = bool(re.match(r"^[A-Za-z]:", str(path)))
+        self.path_rules = [(re.compile(re.escape(p), re.IGNORECASE if windows else 0), replacement)
+                           for p, replacement in paths]
+        self.secrets = [token, *(p for p, _ in paths)]
         self.lock = threading.Lock()
         self.events = deque()
         self.deltas = {}
@@ -15,9 +36,11 @@ class Buffer:
 
     def clean(self, value):
         if isinstance(value, str):
-            for prefix, replacement in self.secrets:
-                if prefix:
-                    value = value.replace(prefix, replacement)
+            if self.token:
+                value = value.replace(self.token, "[redacted]")
+            value = _POWERSHELL.sub(r"\1", value)
+            for pattern, replacement in self.path_rules:
+                value = pattern.sub(lambda _: replacement, value)
             return value
         if isinstance(value, list):
             return [self.clean(v) for v in value]
@@ -68,7 +91,7 @@ class Buffer:
                     break
             for key, value in list(self.deltas.items())[:64]:
                 clean = self.clean(value)
-                for secret, _ in self.secrets:
+                for secret in self.secrets:
                     # Suppress a partial secret at the network packet boundary.
                     for size in range(min(len(clean), len(secret) - 1), 0, -1):
                         if clean.endswith(secret[:size]):

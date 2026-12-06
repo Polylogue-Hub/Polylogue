@@ -10,8 +10,14 @@ from .base import DriverInfo, DriverOutcome
 from .jsonrpc import frames, Writer
 
 
+def error_message(detail, fallback):
+    if isinstance(detail, dict):
+        detail = detail.get("message")
+    return str(detail or fallback)
+
+
 def failure(detail, default="driver_failed"):
-    text = str(detail or "Codex failed")
+    text = error_message(detail, "Codex failed")
     lower = text.lower()
     if any(k in lower for k in ("usagelimit", "usage limit", "rate limit", "ratelimit", "quota", "429")):
         code = "usage_limit"
@@ -38,6 +44,8 @@ def item_view(raw, starting, cwd):
         item["text"] = raw.get("text", "")
     if kind == "reasoning":
         item["text"] = "\n".join(raw.get("summary") or [])
+        if not item["text"].strip():
+            return None
     if kind == "fileChange":
         changes = []
         for entry in raw.get("changes", []):
@@ -139,11 +147,14 @@ class CodexHandle:
         elif method in ("item/started", "item/completed"):
             starting = method == "item/started"
             item = item_view(params["item"], starting, self.cwd)
+            if not starting:
+                previous = self.active.pop(params["item"]["id"], None)
+                if not item and previous and previous["kind"] == "reasoning":
+                    item = dict(previous, status="completed")
             if item:
                 if starting:
                     self.active[item["id"]] = item
                 else:
-                    self.active.pop(item["id"], None)
                     if item["kind"] == "agent_message":
                         self.last_message = item["text"]
                 self.sink.emit("item.started" if starting else "item.completed", item=item)
@@ -157,7 +168,7 @@ class CodexHandle:
                 self.sink.emit("usage", usage=self.usage)
                 self.last_usage = time.monotonic()
         elif method in ("error", "warning"):
-            self.sink.emit("warning", message=str(params.get("message") or params.get("error") or method))
+            self.sink.emit("warning", message=error_message(params.get("message") or params.get("error"), method))
         elif method == "turn/completed":
             turn = params["turn"]
             if turn["status"] == "failed":

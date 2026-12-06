@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import secrets
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -9,6 +10,9 @@ from .auth import ApiError, current_user, session_hash
 from .db import new_id, now
 from .permissions import require_can, user_role
 from .workbench_state import public
+
+
+logger = logging.getLogger(__name__)
 
 
 class LimitedRoute(APIRoute):
@@ -49,8 +53,16 @@ def publish(request, notices):
 
 async def recycle(state):
     while True:
-        for rid, notice in s.reap(state.db, now()):
-            state.workbench.send(rid, notice)
+        try:
+            notices = s.reap(state.db, now())
+        except Exception:
+            logger.exception("Runner lease recovery failed; retrying on the next sweep")
+        else:
+            for rid, notice in notices:
+                try:
+                    state.workbench.send(rid, notice)
+                except Exception:
+                    logger.exception("Could not broadcast recovered Runner lease")
         await asyncio.sleep(5)
 
 

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
@@ -20,7 +21,6 @@ class CodexTests(TestCase):
             recording = list(frames(stream))
         self.assertEqual(recording[1]["result"]["sandbox"]["type"], "readOnly")
         handle = CodexHandle.__new__(CodexHandle)
-        import threading
         handle.lock = threading.RLock()
         handle.interrupted = False
         handle.last_message, handle.usage = "", None
@@ -66,3 +66,26 @@ class CodexTests(TestCase):
                     proc.wait()
                 for stream in (proc.stdin, proc.stdout, proc.stderr):
                     stream.close()
+
+
+    def test_flat_messages_and_empty_reasoning(self):
+        self.assertEqual(failure({"message": "Usage limit reached"}).error,
+                         {"code": "usage_limit", "message": "Usage limit reached"})
+        handle = CodexHandle.__new__(CodexHandle)
+        handle.sink = Buffer("token", Path.cwd())
+        handle.cwd = Path.cwd()
+        handle.active = {}
+        handle.notification("error", {"error": {"message": "Access denied", "code": 500}})
+        item = {"id": "reason", "type": "reasoning", "summary": []}
+        handle.notification("item/started", {"item": item})
+        handle.notification("item/completed", {"item": item})
+        self.assertFalse(handle.active)
+        self.assertEqual([e["message"] for e in handle.sink.batch(1)["events"]], ["Access denied"])
+        handle.notification("item/completed", {"item": dict(item, summary=["Plan"])})
+        self.assertEqual(handle.sink.batch(1)["events"][-1]["item"]["text"], "Plan")
+
+    def test_file_change_contract_from_codex_schema(self):
+        item = item_view(dict(type="fileChange", id="change", status="completed",
+                              changes=[dict(path="README.md", kind={"type": "update"})]), False, Path.cwd())
+        self.assertEqual(item["kind"], "file_change")
+        self.assertEqual(item["files"], [{"path": "README.md", "change": "modify"}])

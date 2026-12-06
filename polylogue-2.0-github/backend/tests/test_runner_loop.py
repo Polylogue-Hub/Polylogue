@@ -150,3 +150,39 @@ class RunnerLoopTests(WorkbenchTestCase):
         self.assertEqual(reply.json()["error"]["code"], "too_many_runs")
         self.ok("DELETE", self.room_path, self.owner)
         self.assertFalse(self.client.app.state.db.run_events(url.rsplit("/", 1)[1]))
+
+
+    def test_rejected_events_finish_with_protocol_error_and_keep_produced_files(self):
+        url = self.create('mock:{"steps":[{"write":"note","content":"partial"},{"command":"x","exit_code":"1"}]}')
+        self.supervisor.run(once=True)
+        run = self.ok("GET", url, self.owner)
+        self.assertEqual(run["status"], "failed")
+        self.assertEqual(run["error"]["code"], "protocol_error")
+        self.assertIn("invalid_request", run["error"]["message"])
+        events = self.ok("GET", url+"/events", self.owner)["events"]
+        self.assertEqual(events[-1]["type"], "run.terminal")
+        self.assertEqual(git(self.repo, "show", run["work_branch"]+":note").stdout, "partial")
+
+    def test_failed_active_heartbeat_finalizes_at_last_accepted_cursor(self):
+        from unittest.mock import patch
+        original = self.supervisor.drivers["mock"].start
+
+        def start(spec, cwd, sink):
+            handle = original(spec, cwd, sink)
+            until = monotonic() + 5
+            while monotonic() < until:
+                if self.ok("GET", url, self.owner)["status"] == "running":
+                    break
+                sleep(0.03)
+            sink.emit("item.completed", item=dict(id="invalid", kind="command", title="bad command",
+                                                  status="completed", exit_code="1"))
+            return handle
+
+        url = self.create('mock:{"steps":[{"sleep":30}]}')
+        with patch.object(self.supervisor.drivers["mock"], "start", start):
+            self.supervisor.run(once=True)
+        run = self.ok("GET", url, self.owner)
+        self.assertEqual(run["status"], "failed")
+        self.assertEqual(run["error"]["code"], "protocol_error")
+        history = self.ok("GET", url+"/events", self.owner)["events"]
+        self.assertEqual([e["type"] for e in history], ["run.queued", "run.claimed", "run.started", "run.terminal"])

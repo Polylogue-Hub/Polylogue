@@ -1,9 +1,33 @@
 import hashlib
 import json
 import os
+import re
+import subprocess
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from .proc import environment, executable
+
+
+def ensure_runner_directory(path):
+    if os.name != "nt":
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return
+    path.mkdir(parents=True, exist_ok=True)
+    # Python 3.13+ mode=0700 uses a protected DACL with an OWNER RIGHTS ACE.
+    # Codex's Windows sandbox needs an explicit inheritable ACE for this user.
+    env = environment()
+    identity = subprocess.check_output([executable("whoami"), "/user", "/fo", "csv", "/nh"],
+                                       env=env, timeout=10, stderr=subprocess.DEVNULL)
+    sid = re.search(rb'S-1-(?:[0-9]+-)*[0-9]+', identity)
+    if sid is None:
+        raise RuntimeError("Cannot determine Windows user SID for Runner directory")
+    result = subprocess.run([executable("icacls"), str(path), "/grant:r", f"*{sid[0].decode()}:(OI)(CI)F"],
+                            env=env, timeout=10, capture_output=True)
+    if result.returncode:
+        detail = (result.stderr or result.stdout).decode("oem", errors="replace").strip()
+        raise RuntimeError(f"Cannot repair Runner directory permissions: {detail}")
 
 
 def server_url(value, local_http=False):
@@ -21,7 +45,7 @@ class Config:
         self.data = json.loads(self.path.read_text("utf8")) if self.path.is_file() else {"workspaces": {}}
 
     def save(self):
-        self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ensure_runner_directory(self.home)
         fd, name = tempfile.mkstemp(dir=self.home)
         try:
             with os.fdopen(fd, "w", encoding="utf8") as out:

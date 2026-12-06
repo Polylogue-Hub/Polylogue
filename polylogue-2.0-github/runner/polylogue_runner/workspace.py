@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
+from .config import ensure_runner_directory
 from .proc import environment, executable
 
 
@@ -45,7 +46,7 @@ class Workspaces:
 
     @contextmanager
     def lock(self):
-        self.config.home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        ensure_runner_directory(self.config.home)
         with (self.config.home / "run.lock").open("a+b") as lockfile:
             lockfile.seek(0)
             try:
@@ -68,9 +69,13 @@ class Workspaces:
         return location
 
     def cleanup(self):
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self.root.resolve() != self.root:
+            raise WorkspaceError("workspace_invalid", "Worktree root redirected")
+        ensure_runner_directory(self.root)
         for entry in self.root.iterdir():
             if re.fullmatch(r"arun_[0-9a-f]{32}", entry.name) and self.location(entry.name).is_dir():
+                if os.name == "nt":
+                    ensure_runner_directory(entry)
                 shutil.rmtree(entry)
         for ws in self.config.data["workspaces"].values():
             try:
@@ -101,7 +106,9 @@ class Workspaces:
         sha = found.stdout.strip()
         if not git(repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch, check=False).returncode:
             raise WorkspaceError("branch_exists", "Task branch already exists")
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not self.root.is_dir():
+            ensure_runner_directory(self.config.home)
+            ensure_runner_directory(self.root)
         git(repo, "worktree", "add", "-b", branch, str(dest), sha)
         return Tree(repo, dest, branch, sha)
 
