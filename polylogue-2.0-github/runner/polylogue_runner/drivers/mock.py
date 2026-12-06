@@ -1,0 +1,69 @@
+import json
+import threading
+from .base import DriverInfo, DriverOutcome
+
+
+class MockDriver:
+    name = "mock"
+
+    def probe(self):
+        return DriverInfo(self.name, "1", True, dict(interrupt=True, approvals=False, resume=False))
+
+    def start(self, spec, cwd, sink):
+        return MockHandle(spec, cwd, sink)
+
+
+class MockHandle:
+    def __init__(self, spec, cwd, sink):
+        self.stop = threading.Event()
+        self.outcome = None
+        self.thread = threading.Thread(target=self.execute, args=(spec, cwd, sink), daemon=True)
+        self.thread.start()
+
+    def interrupt(self):
+        self.stop.set()
+
+    def kill(self):
+        self.interrupt()
+        self.thread.join(5)
+
+    def wait(self, timeout=None):
+        self.thread.join(timeout)
+        return self.outcome
+
+    def execute(self, spec, cwd, sink):
+        last = ""
+        try:
+            steps = (json.loads(spec.prompt[5:])["steps"] if spec.prompt.startswith("mock:") else
+                     [dict(write="POLYLOGUE_MOCK.md", content=spec.prompt), dict(message=spec.prompt)])
+            for i, step in enumerate(steps):
+                if self.stop.is_set():
+                    break
+                if "sleep" in step:
+                    self.stop.wait(step["sleep"])
+                    continue
+                if "fail" in step:
+                    self.outcome = DriverOutcome("failed", last, error=step["fail"])
+                    return
+                if "write" in step:
+                    target = (cwd / step["write"]).resolve()
+                    rel = target.relative_to(cwd)
+                    if not rel.parts or any(part.lower() == ".git" for part in rel.parts) or spec.mode != "workspace_write":
+                        raise ValueError("Write outside permitted workspace")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(step["content"], encoding="utf8")
+                    item = dict(kind="file_change", title=str(rel), files=[dict(path=rel.as_posix(), change="modify")])
+                elif "command" in step:
+                    item = dict(kind="command", title=step["command"], command=step["command"],
+                                exit_code=step.get("exit_code", 0), output_tail=step.get("output", ""))
+                else:
+                    last = step["message"]
+                    item = dict(kind="agent_message", title="Agent", text=last)
+                ident = str(i + 1)
+                sink.emit("item.started", item=dict(item, id=ident, status="in_progress"))
+                if "text" in item:
+                    sink.delta(ident, "text", item["text"])
+                sink.emit("item.completed", item=dict(item, id=ident, status="completed"))
+            self.outcome = DriverOutcome("interrupted" if self.stop.is_set() else "completed", last)
+        except Exception as exc:
+            self.outcome = DriverOutcome("failed", last, error=dict(code="driver_failed", message=str(exc)))

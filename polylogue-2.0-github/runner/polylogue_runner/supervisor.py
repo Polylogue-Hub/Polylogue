@@ -1,0 +1,185 @@
+from dataclasses import asdict
+import platform
+import threading
+import time
+
+from . import __version__
+from .client import RemoteError, encode
+from .drivers.base import RunSpec, DriverOutcome
+from .protocol import Buffer
+
+
+class Heartbeat:
+    def __init__(self, client, ident, lease, buffer, interval):
+        self.client, self.prefix = client, f"agent-runs/{ident}/"
+        self.token, self.ttl = lease["fencing_token"], lease["ttl_s"]
+        self.buffer, self.interval = buffer, interval
+        self.cancel = threading.Event()
+        self.lost = threading.Event()
+        self.stop = threading.Event()
+        self.deadline = time.monotonic() + self.ttl
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+
+    def post(self, path, payload):
+        while time.monotonic() < self.deadline:
+            try:
+                return self.client.post(self.prefix + path, payload)
+            except RemoteError as exc:
+                if exc.status and exc.status < 500 and exc.status != 429:
+                    raise
+                time.sleep(min(1, self.interval))
+        raise RemoteError(409, "lease_lost")
+
+    def flush(self):
+        sent = time.monotonic()
+        reply = self.post("events", self.buffer.batch(self.token))
+        self.deadline = sent + reply["lease_ttl_s"]
+        self.buffer.ack(reply["acked_client_seq"])
+        if reply["cancel_requested"]:
+            self.cancel.set()
+
+    def loop(self):
+        try:
+            last = time.monotonic()
+            while not self.stop.wait(min(self.interval, 0.2)):
+                elapsed = time.monotonic() - last
+                if (self.buffer.deltas_due() or (self.buffer.pending() and elapsed >= self.interval)
+                        or elapsed >= min(5, self.interval * 5)):
+                    self.flush()
+                    last = time.monotonic()
+        except Exception:
+            self.lost.set()
+
+    def close(self):
+        self.stop.set()
+        self.thread.join()
+
+
+class Supervisor:
+    def __init__(self, config, client, drivers, workspace=None, interval=1):
+        from .workspace import Workspaces
+        self.config, self.client = config, client
+        self.drivers = {d.name: d for d in drivers}
+        self.workspace = workspace or Workspaces(config)
+        self.interval = interval
+
+    def hello(self):
+        cards = []
+        for driver in self.drivers.values():
+            info = asdict(driver.probe())
+            info.pop("detail")
+            cards.append(info)
+        return self.client.post("hello", dict(protocol=1, runner_version=__version__,
+                                device=dict(name=platform.node() or "Runner", os=platform.system()+"-"+platform.machine()),
+                                drivers=cards, workspaces=[{k: w[k] for k in ("id", "name", "default_branch")}
+                                for w in self.config.data["workspaces"].values()], slots=1, active_agent_run_ids=[]))
+
+    def run(self, once=False):
+        with self.workspace.lock():
+            self.workspace.cleanup()
+            self.hello()
+            while True:
+                try:
+                    claim = self.client.post("claim", {"wait_s": 0 if once else 20})
+                except RemoteError as exc:
+                    if once or (exc.status and exc.status < 500 and exc.status != 429):
+                        raise
+                    time.sleep(2)
+                    continue
+                if claim["agent_run"]:
+                    self.execute(claim["agent_run"], claim["lease"])
+                if once:
+                    return
+
+    def execute(self, run, lease):
+        ident = run["id"]
+        location = self.workspace.location(ident)
+        sink = Buffer(self.client.token, location)
+        beat = Heartbeat(self.client, ident, lease, sink, self.interval)
+        tree = handle = result = None
+        outcome = DriverOutcome("failed", error=dict(code="internal", message="Run did not finish"))
+        status = "failed"
+        beat.thread.start()
+        try:
+            tree = self.workspace.prepare(run)
+            driver = self.drivers.get(run["driver"])
+            info = driver.probe() if driver else None
+            if not info or not info.available:
+                outcome = DriverOutcome("failed", error=dict(code="driver_unavailable", message="Driver unavailable"))
+            elif not beat.lost.is_set():
+                spec = RunSpec(ident, run["prompt"], run["model"], run["policy"]["mode"], run["policy"]["timeout_s"])
+                sink.emit("run.started", driver=info.name, driver_version=info.version, model=spec.model,
+                          base_sha=tree.base_sha, work_branch=run["work_branch"])
+                if beat.cancel.is_set():
+                    outcome = DriverOutcome("interrupted")
+                else:
+                    handle = driver.start(spec, location, sink)
+                    outcome = self.wait_for_driver(handle, spec, beat)
+            if outcome.status == "completed":
+                status = "succeeded"
+            elif outcome.status == "interrupted" and beat.cancel.is_set():
+                status = "cancelled"
+            elif not outcome.error:
+                outcome = DriverOutcome("failed", outcome.final_message, outcome.usage,
+                                        dict(code="driver_failed", message="Driver stopped"))
+        except Exception as exc:
+            outcome = DriverOutcome("failed", error=dict(code=getattr(exc, "code", "internal"), message=str(exc)))
+        finally:
+            try:
+                if handle and handle.wait(0) is None:
+                    handle.kill()
+                if tree:
+                    if beat.lost.is_set():
+                        self.workspace.discard(tree)
+                    else:
+                        result = self.workspace.finalize(tree, outcome.final_message)
+            except Exception as exc:
+                status = "failed"
+                outcome = DriverOutcome("failed", error=dict(code="internal", message=str(exc)))
+            finally:
+                beat.close()
+        if beat.lost.is_set():
+            return
+        try:
+            while sink.pending():
+                beat.flush()
+            answer = sink.clean(dict(fencing_token=beat.token, last_client_seq=sink.seq, status=status,
+                                     error=outcome.error, usage=outcome.usage, result=result))
+            if answer["error"]:
+                answer["error"]["message"] = answer["error"]["message"][-8000:]
+            while len(encode(answer)) > 200000 and answer["result"]:
+                result = answer["result"]
+                key = max(("diff_preview", "final_message"), key=lambda k: len(result[k]))
+                result[key] = result[key][:len(result[key]) // 2]
+            return beat.post("complete", answer)
+        except RemoteError as exc:
+            if exc.status in {401, 409} and exc.code in {"runner_token", "lease_lost"}:
+                return
+            raise
+
+    @staticmethod
+    def wait_for_driver(handle, spec, beat):
+        deadline = time.monotonic() + spec.timeout_s
+        while True:
+            if beat.lost.is_set() or time.monotonic() >= beat.deadline:
+                beat.lost.set()
+                handle.kill()
+                return DriverOutcome("interrupted")
+            timed_out = time.monotonic() >= deadline
+            if timed_out or beat.cancel.is_set():
+                handle.interrupt()
+                grace = time.monotonic() + 10
+                while not beat.lost.is_set() and time.monotonic() < grace:
+                    result = handle.wait(0.1)
+                    if result:
+                        break
+                else:
+                    handle.kill()
+                    result = DriverOutcome("interrupted")
+                if timed_out:
+                    return DriverOutcome("failed", result.final_message, result.usage,
+                                         dict(code="timeout", message="Run exceeded its time limit"))
+                return result
+            outcome = handle.wait(0.1)
+            if outcome:
+                return outcome

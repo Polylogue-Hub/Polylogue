@@ -1,0 +1,63 @@
+import argparse
+import getpass
+from pathlib import Path
+import sys
+
+from .client import Client
+from .config import Config, server_url
+from .drivers.mock import MockDriver
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="polylogue_runner")
+    commands = parser.add_subparsers(dest="command", required=True)
+    login = commands.add_parser("login")
+    login.add_argument("--server", required=True)
+    login.add_argument("--local-http", action="store_true")
+    add = commands.add_parser("workspace").add_subparsers(dest="action", required=True).add_parser("add")
+    add.add_argument("repo", type=Path)
+    add.add_argument("--name")
+    commands.add_parser("doctor")
+    run = commands.add_parser("run")
+    run.add_argument("--once", action="store_true")
+    run.add_argument("--enable-mock", action="store_true")
+    args = parser.parse_args(argv)
+    config = Config()
+    if args.command == "login":
+        url = server_url(args.server, args.local_http)
+        token = getpass.getpass("Runner token: ").strip()
+        if not token or "." not in token:
+            parser.error("Expected a device token")
+        config.data.update(server=url, token=token, local_http=args.local_http)
+        config.save()
+        return
+    from .workspace import git, repository
+    if args.command == "workspace":
+        repo = repository(args.repo)
+        branch = git(repo, "symbolic-ref", "--short", "-q", "HEAD", check=False).stdout.strip() or "main"
+        print(config.add(repo, args.name, branch))
+        return
+    from .drivers.codex import CodexDriver
+    from .supervisor import Supervisor
+    drivers = [CodexDriver()]
+    if getattr(args, "enable_mock", False):
+        drivers.append(MockDriver())
+    if args.command == "doctor":
+        print(git(Path.cwd(), "--version").stdout.strip())
+        for driver in drivers:
+            card = driver.probe()
+            print(card.name, card.version or card.detail)
+        from urllib.request import Request
+        client = Client(config.data)
+        # A passive probe must not call hello (which reconciles active leases) or claim work.
+        with client.opener.open(Request(client.server + "/api/health", headers=client.headers()), timeout=10) as reply:
+            print("Server HTTP", reply.status)
+        return
+    Supervisor(config, Client(config.data), drivers).run(args.once)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, KeyError, RuntimeError) as exc:
+        sys.exit(str(exc))
