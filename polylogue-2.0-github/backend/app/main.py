@@ -21,6 +21,7 @@ from .auth import (
 )
 from .config import Settings
 from .db import Store
+from .runner_api import RunnerHub, recycle, runner_router
 from .links import links
 from .mcp_server import mcp_router
 from .private_verify import private_verify
@@ -58,6 +59,8 @@ def create_app(settings: Settings | None = None):
                         db.put("settings", "seed_admin", user["id"])
                     db.put("settings", "fake_seeded", True)
             migrate_auth_data(db, settings_now)
+            state.runner_hub = RunnerHub()
+            workbench.spawn(recycle(state))
             yield
         finally:
             if workbench is not None:
@@ -105,6 +108,7 @@ def create_app(settings: Settings | None = None):
     async def server_error(_request: Request, _exc: Exception):
         return failure(500, "internal_error", "服务器暂时无法处理请求")
 
+    app.include_router(runner_router)
     app.include_router(api)
     app.include_router(links)
     app.include_router(mcp_router)

@@ -1,0 +1,169 @@
+"""Wire models for Runner protocol v1."""
+from typing import Annotated, Literal
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+Short = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+Count = Annotated[int, Field(ge=0)]
+
+
+class Wire(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Device(Wire):
+    name: Short
+    os: Short
+
+
+class Capabilities(Wire):
+    interrupt: bool
+    approvals: bool
+    resume: bool
+
+
+class Driver(Wire):
+    name: Short
+    version: Short | None
+    available: bool
+    capabilities: Capabilities
+
+
+class Workspace(Wire):
+    id: Annotated[str, StringConstraints(pattern=r"^ws_[0-9a-f]{12}$")]
+    name: Short
+    default_branch: Short
+
+
+class Hello(Wire):
+    protocol: int
+    runner_version: Short
+    device: Device
+    drivers: list[Driver] = Field(max_length=32)
+    workspaces: list[Workspace] = Field(max_length=128)
+    slots: int = Field(ge=1, le=64)
+    active_agent_run_ids: list[Short] = Field(max_length=64)
+
+
+class Claim(Wire):
+    wait_s: int = Field(ge=0, le=20)
+
+
+class Usage(Wire):
+    input_tokens: Count
+    output_tokens: Count
+    cached_input_tokens: Count
+
+
+class FileChange(Wire):
+    path: Short
+    change: Literal["add", "modify", "delete"]
+
+
+class Item(Wire):
+    id: Short
+    kind: Literal["agent_message", "reasoning", "command", "file_change", "tool_call", "web_search", "other"]
+    status: Literal["in_progress", "completed", "failed", "declined"]
+    title: str = Field(max_length=8000)
+    text: str | None = Field(default=None, max_length=8000)
+    command: str | None = Field(default=None, max_length=8000)
+    exit_code: int | None = None
+    output_tail: str | None = Field(default=None, max_length=4000)
+    files: list[FileChange] | None = None
+
+
+class ClientEvent(Wire):
+    client_seq: int = Field(ge=1)
+
+
+class Started(ClientEvent):
+    type: Literal["run.started"]
+    driver: Short
+    driver_version: Short | None
+    model: Short | None
+    base_sha: Short
+    work_branch: Short
+
+
+class ItemEvent(ClientEvent):
+    type: Literal["item.started", "item.completed"]
+    item: Item
+
+
+class Resolution(Wire):
+    id: Short
+    kind: Short
+    summary: str = Field(max_length=8000)
+    decision: Literal["declined"]
+    reason: Literal["policy"]
+
+
+class RequestEvent(ClientEvent):
+    type: Literal["request.resolved"]
+    request: Resolution
+
+
+class WarningEvent(ClientEvent):
+    type: Literal["warning"]
+    message: str = Field(max_length=8000)
+
+
+class UsageEvent(ClientEvent):
+    type: Literal["usage"]
+    usage: Usage
+
+
+class Delta(Wire):
+    item_id: Short
+    channel: Literal["text", "output"]
+    text: str
+
+
+class Batch(Wire):
+    fencing_token: int
+    events: list[Annotated[Started | ItemEvent | RequestEvent | WarningEvent | UsageEvent,
+                           Field(discriminator="type")]] = Field(max_length=100)
+    deltas: list[Delta] = Field(max_length=64)
+
+
+class Result(Wire):
+    base_sha: Short
+    head_sha: Short
+    work_branch: Short
+    no_changes: bool
+    commits: Count
+    files_changed: Count
+    additions: Count
+    deletions: Count
+    diff_preview: str = Field(max_length=20000)
+    final_message: str = Field(max_length=30000)
+
+
+class Failure(Wire):
+    code: Literal["workspace_invalid", "base_ref_not_found", "branch_exists", "driver_unavailable",
+                  "driver_failed", "usage_limit", "timeout", "protocol_error", "internal"]
+    message: str = Field(max_length=8000)
+
+
+class Complete(Wire):
+    fencing_token: int
+    last_client_seq: Count
+    status: Literal["succeeded", "failed", "cancelled"]
+    result: Result | None
+    usage: Usage | None
+    error: Failure | None
+
+
+class Register(Wire):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class Create(Wire):
+    runner_id: Short
+    workspace_id: Short
+    driver: Short
+    model: Short | None = None
+    prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=15000)]
+    base_ref: Short | None = None
+    mode: Literal["workspace_write", "read_only"] = "workspace_write"
+    timeout_s: int = Field(default=1800, ge=60, le=7200)
+    client_id: Short | None = None
