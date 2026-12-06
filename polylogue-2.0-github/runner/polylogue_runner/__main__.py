@@ -3,7 +3,7 @@ import getpass
 from pathlib import Path
 import sys
 
-from .client import Client
+from .client import Client, RemoteError
 from .config import Config, server_url
 from .drivers.mock import MockDriver
 
@@ -47,11 +47,16 @@ def main(argv=None):
         for driver in drivers:
             card = driver.probe()
             print(card.name, card.version or card.detail)
-        from urllib.request import Request
+        import platform
         client = Client(config.data)
-        # A passive probe must not call hello (which reconciles active leases) or claim work.
-        with client.opener.open(Request(client.server + "/api/health", headers=client.headers()), timeout=10) as reply:
-            print("Server HTTP", reply.status)
+        # Unsupported protocol authenticates but cannot mutate a device or claim a job.
+        try:
+            client.post("hello", dict(protocol=0, runner_version="doctor", device=dict(name="doctor", os=platform.system()),
+                                     drivers=[], workspaces=[], slots=1, active_agent_run_ids=[]))
+        except RemoteError as exc:
+            if (exc.status, exc.code) != (409, "protocol_unsupported"):
+                raise
+            print("Server reachable; device token accepted")
         return
     Supervisor(config, Client(config.data), drivers).run(args.once)
 
@@ -59,5 +64,5 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, KeyError, RuntimeError) as exc:
+    except (ValueError, OSError, KeyError, RuntimeError, RemoteError) as exc:
         sys.exit(str(exc))
