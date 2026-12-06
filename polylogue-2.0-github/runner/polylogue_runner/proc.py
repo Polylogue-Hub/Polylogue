@@ -16,6 +16,22 @@ def executable(name):
     return str(Path(path).absolute())
 
 
+def system_executable(name):
+    """Absolute path of a program that ships with Windows, bypassing PATH.
+
+    Git Bash puts its GNU tools ahead of System32, so a PATH lookup for
+    whoami finds a different program that rejects Windows switches.
+    """
+    import ctypes
+    buffer = ctypes.create_unicode_buffer(32768)
+    if not ctypes.windll.kernel32.GetSystemDirectoryW(buffer, len(buffer)):
+        raise OSError("Cannot locate the Windows system directory")
+    path = Path(buffer.value, name + ".exe")
+    if not path.is_file():
+        raise FileNotFoundError(str(path))
+    return str(path)
+
+
 def launch(args, cwd):
     options = (dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt"
                else dict(start_new_session=True))
@@ -26,7 +42,7 @@ def launch(args, cwd):
 def kill_tree(process):
     if os.name == "nt":
         if process.poll() is None:
-            subprocess.run([executable("taskkill"), "/PID", str(process.pid), "/T", "/F"],
+            subprocess.run([system_executable("taskkill"), "/PID", str(process.pid), "/T", "/F"],
                            env=environment(), capture_output=True, timeout=10)
     else:
         try:

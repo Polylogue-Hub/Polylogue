@@ -1,12 +1,14 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from unittest import TestCase, skipUnless
+from unittest import TestCase, mock, skipUnless
 
 from polylogue_runner.config import Config
+from polylogue_runner.proc import system_executable
 from polylogue_runner.workspace import Workspaces, WorkspaceError, git
 
 
@@ -55,7 +57,7 @@ class WorkspaceTests(TestCase):
 
     @skipUnless(os.name == "nt" and sys.version_info >= (3, 13), "Windows protected DACL regression")
     def test_repairs_legacy_runner_directories(self):
-        ident = subprocess.check_output(["whoami", "/user", "/fo", "csv", "/nh"])
+        ident = subprocess.check_output([system_executable("whoami"), "/user", "/fo", "csv", "/nh"])
         sid = re.search(rb'S-1-(?:[0-9]+-)*[0-9]+', ident)[0].decode()
         home = self.config.home.with_name("legacy")
         home.mkdir(mode=0o700)
@@ -67,7 +69,20 @@ class WorkspaceTests(TestCase):
             workspace.cleanup()
         for path in (home, workspace.root):
             saved_acl = home.parent / "acl.txt"
-            subprocess.run(["icacls", str(path), "/save", str(saved_acl)], check=True, capture_output=True)
+            subprocess.run([system_executable("icacls"), str(path), "/save", str(saved_acl)], check=True, capture_output=True)
             acl = saved_acl.read_text("utf-16-le").lstrip("\ufeff")
             alias = "LA" if sid.endswith("-500") else sid
             self.assertRegex(acl, rf"\(A;[^;]*OI[^;]*CI[^;]*;FA;;;{alias}\)")
+
+    @skipUnless(os.name == "nt", "Windows system tools")
+    def test_runner_directory_ignores_tools_shadowed_on_path(self):
+        # Git Bash lists a GNU whoami ahead of System32; it rejects /user.
+        shadow = self.config.home.with_name("shadow")
+        shadow.mkdir()
+        for name in ("whoami", "icacls"):
+            (shadow / (name + ".bat")).write_text("@exit /b 1")
+        with mock.patch.dict(os.environ, {"PATH": str(shadow) + os.pathsep + os.environ["PATH"]}):
+            self.assertEqual(Path(shutil.which("whoami")).parent, shadow)
+            fresh = Config(self.config.home.with_name("fresh"))
+            fresh.save()
+        self.assertTrue(fresh.path.is_file())

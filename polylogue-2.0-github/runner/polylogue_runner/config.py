@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .proc import environment, executable
+from .proc import environment, system_executable
 
 
 def ensure_runner_directory(path):
@@ -18,12 +18,12 @@ def ensure_runner_directory(path):
     # Python 3.13+ mode=0700 uses a protected DACL with an OWNER RIGHTS ACE.
     # Codex's Windows sandbox needs an explicit inheritable ACE for this user.
     env = environment()
-    identity = subprocess.check_output([executable("whoami"), "/user", "/fo", "csv", "/nh"],
+    identity = subprocess.check_output([system_executable("whoami"), "/user", "/fo", "csv", "/nh"],
                                        env=env, timeout=10, stderr=subprocess.DEVNULL)
     sid = re.search(rb'S-1-(?:[0-9]+-)*[0-9]+', identity)
     if sid is None:
         raise RuntimeError("Cannot determine Windows user SID for Runner directory")
-    result = subprocess.run([executable("icacls"), str(path), "/grant:r", f"*{sid[0].decode()}:(OI)(CI)F"],
+    result = subprocess.run([system_executable("icacls"), str(path), "/grant:r", f"*{sid[0].decode()}:(OI)(CI)F"],
                             env=env, timeout=10, capture_output=True)
     if result.returncode:
         detail = (result.stderr or result.stdout).decode("oem", errors="replace").strip()
