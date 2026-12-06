@@ -135,6 +135,8 @@ pwsh desktop/Build.ps1 -Sdk <WebView2 SDK 目录>
 pwsh desktop/Build-Setup.ps1 -Payload <payload.zip> -Output Polylogue-Setup.exe
 ```
 
+个人设备执行编码任务的配置与验收步骤见 [Runner 使用说明](runner/README.md)。
+
 ## 项目结构
 
 ```text
@@ -150,6 +152,7 @@ pwsh desktop/Build-Setup.ps1 -Payload <payload.zip> -Output Polylogue-Setup.exe
 │   └── tests/               # 50 项后端测试
 ├── frontend/                # React 19 + Vite 7 + PWA
 ├── desktop/                 # Windows WebView2 外壳与安装包脚本
+├── runner/                  # 成员设备上的 Agent Runner、Codex 与 mock Driver
 ├── node/                    # 本地联通节点
 ├── deploy/                  # Caddy、镜像构建、上线与回滚脚本
 ├── docs/
