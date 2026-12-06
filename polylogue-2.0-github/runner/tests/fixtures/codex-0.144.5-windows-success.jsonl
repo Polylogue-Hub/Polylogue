@@ -1,0 +1,104 @@
+{"id": 1, "result": {"platformFamily": "windows", "platformOs": "windows"}}
+{"id": 2, "result": {"thread": {"id": "fixture-1"}, "sandbox": {"type": "workspaceWrite"}, "approvalPolicy": "never"}}
+{"id": 3, "result": {"turn": {"id": "fixture-2", "status": "inProgress", "items": []}}}
+{"method": "turn/started", "params": {"threadId": "fixture-1", "turn": {"id": "fixture-2", "status": "inProgress", "items": []}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "userMessage", "id": "fixture-3", "content": [{"type": "text", "text": "Append the exact line 'Runner fixture verified.' to the end of README.md, then give a short confirmation.", "text_elements": []}]}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "userMessage", "id": "fixture-3", "content": [{"type": "text", "text": "Append the exact line 'Runner fixture verified.' to the end of README.md, then give a short confirmation.", "text_elements": []}]}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "reasoning", "id": "fixture-4", "summary": []}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "reasoning", "id": "fixture-4", "summary": []}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "agentMessage", "id": "fixture-5", "text": "", "phase": "commentary"}}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "我"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "会"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "在"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": " `"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "README"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": ".md"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "`"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": " "}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "末"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "尾"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "追加"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "指定"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "文本"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "，并"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "保持"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "原"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "有"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "内容"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "不"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "变"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-5", "delta": "。"}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "agentMessage", "id": "fixture-5", "text": "我会在 `README.md` 末尾追加指定文本，并保持原有内容不变。", "phase": "commentary"}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "commandExecution", "id": "fixture-6", "command": "\"pwsh.exe\" -Command 'Get-Content -Raw -LiteralPath README.md'", "status": "inProgress", "aggregatedOutput": null, "exitCode": null}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "commandExecution", "id": "fixture-6", "command": "\"pwsh.exe\" -Command 'Get-Content -Raw -LiteralPath README.md'", "status": "completed", "aggregatedOutput": "# Fixture\r\n\r\n", "exitCode": 0}}}
+{"method": "thread/tokenUsage/updated", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "tokenUsage": {"total": {"totalTokens": 15784, "inputTokens": 15657, "cachedInputTokens": 9216, "outputTokens": 127, "reasoningOutputTokens": 23}, "last": {"totalTokens": 15784, "inputTokens": 15657, "cachedInputTokens": 9216, "outputTokens": 127, "reasoningOutputTokens": 23}, "modelContextWindow": 258400}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "reasoning", "id": "fixture-7", "summary": []}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "reasoning", "id": "fixture-7", "summary": []}}}
+{"method": "thread/tokenUsage/updated", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "tokenUsage": {"total": {"totalTokens": 31710, "inputTokens": 31484, "cachedInputTokens": 24704, "outputTokens": 226, "reasoningOutputTokens": 34}, "last": {"totalTokens": 15926, "inputTokens": 15827, "cachedInputTokens": 15488, "outputTokens": 99, "reasoningOutputTokens": 11}, "modelContextWindow": 258400}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "reasoning", "id": "fixture-8", "summary": []}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "reasoning", "id": "fixture-8", "summary": []}}}
+{"method": "thread/tokenUsage/updated", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "tokenUsage": {"total": {"totalTokens": 47807, "inputTokens": 47519, "cachedInputTokens": 40320, "outputTokens": 288, "reasoningOutputTokens": 44}, "last": {"totalTokens": 16097, "inputTokens": 16035, "cachedInputTokens": 15616, "outputTokens": 62, "reasoningOutputTokens": 10}, "modelContextWindow": 258400}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "reasoning", "id": "fixture-9", "summary": []}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "reasoning", "id": "fixture-9", "summary": []}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "agentMessage", "id": "fixture-10", "text": "", "phase": "commentary"}}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "编辑"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "补"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "丁"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "工具"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "受"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "当前"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": " Windows"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": " 沙"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "箱"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "限制"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "未"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "能"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "执行"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "；"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "我"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "改"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "用"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "等"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "效"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "的"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "本"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "地"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "追加"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "操作"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "，并"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "随后"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "校"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "验"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "文件"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "末"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "尾"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-10", "delta": "。"}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "agentMessage", "id": "fixture-10", "text": "编辑补丁工具受当前 Windows 沙箱限制未能执行；我改用等效的本地追加操作，并随后校验文件末尾。", "phase": "commentary"}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "commandExecution", "id": "fixture-11", "command": "\"pwsh.exe\" -Command \"Add-Content -LiteralPath README.md -Value 'Runner fixture verified.'\"", "status": "inProgress", "aggregatedOutput": null, "exitCode": null}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "commandExecution", "id": "fixture-11", "command": "\"pwsh.exe\" -Command \"Add-Content -LiteralPath README.md -Value 'Runner fixture verified.'\"", "status": "completed", "aggregatedOutput": null, "exitCode": 0}}}
+{"method": "thread/tokenUsage/updated", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "tokenUsage": {"total": {"totalTokens": 64259, "inputTokens": 63725, "cachedInputTokens": 56192, "outputTokens": 534, "reasoningOutputTokens": 170}, "last": {"totalTokens": 16452, "inputTokens": 16206, "cachedInputTokens": 15872, "outputTokens": 246, "reasoningOutputTokens": 126}, "modelContextWindow": 258400}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "commandExecution", "id": "fixture-12", "command": "\"pwsh.exe\" -Command '$lines = Get-Content -LiteralPath README.md; $lines[-1]'", "status": "inProgress", "aggregatedOutput": null, "exitCode": null}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "commandExecution", "id": "fixture-12", "command": "\"pwsh.exe\" -Command '$lines = Get-Content -LiteralPath README.md; $lines[-1]'", "status": "completed", "aggregatedOutput": "Runner fixture verified.\r\n", "exitCode": 0}}}
+{"method": "thread/tokenUsage/updated", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "tokenUsage": {"total": {"totalTokens": 80832, "inputTokens": 80217, "cachedInputTokens": 72192, "outputTokens": 615, "reasoningOutputTokens": 170}, "last": {"totalTokens": 16573, "inputTokens": 16492, "cachedInputTokens": 16000, "outputTokens": 81, "reasoningOutputTokens": 0}, "modelContextWindow": 258400}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "agentMessage", "id": "fixture-13", "text": "", "phase": "final_answer"}}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": "已"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": "将"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": " `"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": "Runner"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": " fixture"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": " verified"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": ".`"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": " "}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": "追加"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": "到"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": " `"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": "README"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": ".md"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": "`"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": " "}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": "末"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": "尾"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-13", "delta": "。"}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "agentMessage", "id": "fixture-13", "text": "已将 `Runner fixture verified.` 追加到 `README.md` 末尾。", "phase": "final_answer"}}}
+{"method": "thread/tokenUsage/updated", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "tokenUsage": {"total": {"totalTokens": 97471, "inputTokens": 96834, "cachedInputTokens": 88448, "outputTokens": 637, "reasoningOutputTokens": 170}, "last": {"totalTokens": 16639, "inputTokens": 16617, "cachedInputTokens": 16256, "outputTokens": 22, "reasoningOutputTokens": 0}, "modelContextWindow": 258400}}}
+{"method": "turn/completed", "params": {"threadId": "fixture-1", "turn": {"id": "fixture-2", "status": "completed", "items": []}}}

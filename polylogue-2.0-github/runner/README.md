@@ -42,10 +42,28 @@ python -m polylogue_runner run --enable-mock
 mock:{"steps":[{"write":"notes.txt","content":"partial result"},{"sleep":30}]}
 ```
 
-`run --once` 检查队列一次，处理已排队任务后退出。`mock` 的 command 步骤只生成模拟事件。真实 Codex 验收见 [第一阶段方案第 13 节](../docs/runner/phase1-plan.md)。回放样本来自 Windows 上的 Codex 0.144.5，保留了实际观测到的失败回合，并移除了机器和会话标识。
+`run --once` 检查队列一次，处理已排队任务后退出。`mock` 的 command 步骤只生成模拟事件。真实 Codex 验收见 [第一阶段方案第 13 节](../docs/runner/phase1-plan.md)。
 
-录制成功回合时，请在已登录 Codex、支持 Windows 工作区写入沙箱的环境中，从 `runner/` 执行以下命令。录制工具使用临时 Git 仓库，要求真实 `fileChange` 通知和 README 提交均存在才写出成功回放。
+## Codex 回放样本
+
+`tests/fixtures/` 下有两份样本，都来自 Windows 上的 Codex 0.144.5，已移除本机路径、账号、机器名和会话标识。
+
+| 文件 | 内容 |
+| --- | --- |
+| `codex-0.144.5-windows-success.jsonl` | 成功回合，由录制工具从真实运行中得到。任务是在 README 末尾追加一行，任务分支上的提交已核对。回放测试用它驱动整个 Driver：握手、建线程、发起回合、事件映射和收尾。 |
+| `codex-0.144.5-windows.jsonl` | 失败回合（上游连接中断）。握手和建线程两帧是手写的，其余来自真实运行。 |
+
+以下两种帧至今没有真实样本，对应的映射只有按 schema 写的单元测试：
+
+- `fileChange` 条目（映射为 `file_change`）。Codex 的补丁工具在 Windows 沙箱里无法执行，Codex 改用 shell 命令写文件，整个回合不发 `fileChange`。
+- `item/commandExecution/outputDelta`（命令输出增量）。成功样本的三条命令都没有产生这种帧。
+
+在补丁工具可用的设备（macOS 或 Linux）上补录时加 `--require-file-change`，没有观测到 README 的 `fileChange` 就不保存。
+
+录制需要已登录的 Codex 和可用的工作区写入沙箱，每次消耗一个真实回合的额度。从 `runner/` 执行：
 
 ```powershell
-python -m tests.record_codex_fixture --output tests/fixtures/codex-success-windows.jsonl
+python -m tests.record_codex_fixture --model <可用模型> --output tests/fixtures/codex-<版本>-<系统>-success.jsonl
 ```
+
+录制工具在临时 Git 仓库里跑一次真实回合。回合正常结束，且任务分支上的 README 提交包含指定的那一行，才写出文件。保存前会检查本机路径、用户名、机器名和凭据特征，命中任何一项就放弃保存。`--model` 可省略，省略时使用 Codex 的默认模型。

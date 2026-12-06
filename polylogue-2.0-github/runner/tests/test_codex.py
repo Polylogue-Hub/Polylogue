@@ -8,10 +8,12 @@ import threading
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
+from polylogue_runner.drivers.base import RunSpec
 from polylogue_runner.drivers.codex import CodexDriver, CodexHandle, failure, item_view
 from polylogue_runner.drivers.jsonrpc import frames, Writer
 from polylogue_runner.proc import launch, kill_tree
 from polylogue_runner.protocol import Buffer
+from tests.record_codex_fixture import clean_deltas, leak
 
 
 class CodexTests(TestCase):
@@ -89,3 +91,87 @@ class CodexTests(TestCase):
                               changes=[dict(path="README.md", kind={"type": "update"})]), False, Path.cwd())
         self.assertEqual(item["kind"], "file_change")
         self.assertEqual(item["files"], [{"path": "README.md", "change": "modify"}])
+
+    def test_replays_recorded_success_turn(self):
+        # Recorded from Codex 0.144.5 on Windows by tests/record_codex_fixture.py. Codex wrote the
+        # file through shell commands, so this recording has no fileChange and no outputDelta frame.
+        path = Path(__file__).parent / "fixtures/codex-0.144.5-windows-success.jsonl"
+        process = ReplayProcess(path)
+        sink = RecordingSink()
+        with mock.patch("polylogue_runner.drivers.codex.launch", return_value=process) as launch_codex:
+            handle = CodexDriver().start(RunSpec("arun_" + "f" * 32, "Append a line", "model-x", "workspace_write", 60),
+                                         Path.cwd(), sink)
+            outcome = handle.wait(10)
+        self.assertEqual(launch_codex.call_args.args[0], ["codex", "app-server"])
+        sent = [json.loads(line) for line in process.stdin.getvalue().splitlines()]
+        self.assertEqual([frame["method"] for frame in sent], ["initialize", "initialized", "thread/start", "turn/start"])
+        self.assertEqual({key: sent[2]["params"][key] for key in ("sandbox", "approvalPolicy", "ephemeral", "model")},
+                         {"sandbox": "workspace-write", "approvalPolicy": "never", "ephemeral": True, "model": "model-x"})
+        self.assertEqual(sent[3]["params"]["threadId"], "fixture-1")
+
+        self.assertEqual((outcome.status, outcome.error), ("completed", None))
+        self.assertIn("Runner fixture verified.", outcome.final_message)
+        self.assertEqual(outcome.usage, {"input_tokens": 96834, "output_tokens": 637, "cached_input_tokens": 88448})
+        self.assertEqual(handle.turn_id, "fixture-2")
+        self.assertFalse(handle.active)
+
+        self.assertEqual(sink.events[0]["type"], "warning")
+        items = [event for event in sink.events if event["type"].startswith("item.")]
+        self.assertEqual([(event["type"][5:], event["item"]["kind"]) for event in items],
+                         [(phase, kind) for kind in ("agent_message", "command", "agent_message", "command",
+                                                     "command", "agent_message")
+                          for phase in ("started", "completed")])
+        self.assertEqual({event["item"]["status"] for event in items if event["type"] == "item.started"}, {"in_progress"})
+        commands = [event["item"] for event in items if event["type"] == "item.completed" and event["item"]["kind"] == "command"]
+        self.assertEqual([(item["status"], item["exit_code"]) for item in commands], [("completed", 0)] * 3)
+        self.assertIn("Add-Content", commands[1]["command"])
+        self.assertEqual(commands[2]["output_tail"], "Runner fixture verified.\r\n")
+        messages = [event["item"] for event in items if event["type"] == "item.completed" and event["item"]["kind"] == "agent_message"]
+        self.assertEqual(messages[-1]["text"], outcome.final_message)
+        # Streamed text adds up to the final value of each message; reasoning without a summary is not reported.
+        self.assertEqual(sink.deltas, {(item["id"], "text"): item["text"] for item in messages})
+        self.assertEqual([event["usage"]["input_tokens"] for event in sink.events if event["type"] == "usage"], [15657])
+
+    def test_recorder_cleans_paths_split_across_deltas(self):
+        cwd = Path.cwd()
+        sink = Buffer("", cwd)
+        text = f"see {cwd / 'README.md'} ok"
+
+        def delta(item, value):
+            return {"method": "item/agentMessage/delta", "params": {"itemId": item, "delta": value}}
+
+        recording = [delta("a", text[:9]), delta("b", "fine"), delta("a", text[9:])]
+        self.assertIsNotNone(leak(recording))
+        cleaned = clean_deltas(recording, sink)
+        self.assertEqual(cleaned, [delta("a", sink.clean(text)), delta("b", "fine")])
+        self.assertIsNone(leak(cleaned))
+        self.assertEqual(leak([delta("a", "token sk-abcdefghij12")]), "local path or credential pattern")
+
+
+class ReplayProcess:
+    """Stands in for `codex app-server`: stdout replays a recording, stdin keeps what the driver sent."""
+
+    class Sent(io.BytesIO):
+        def close(self):
+            pass
+
+    def __init__(self, path):
+        self.stdin, self.stdout, self.stderr = self.Sent(), path.open("rb"), io.BytesIO()
+        self.returncode = 0
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def poll(self):
+        return self.returncode
+
+
+class RecordingSink:
+    def __init__(self):
+        self.events, self.deltas = [], {}
+
+    def emit(self, type, **payload):
+        self.events.append(dict(payload, type=type))
+
+    def delta(self, item_id, channel, text):
+        self.deltas[item_id, channel] = self.deltas.get((item_id, channel), "") + text
