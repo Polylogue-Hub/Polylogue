@@ -52,6 +52,16 @@ def origin(path):
 
 
 HANDOFF_ROOT = "handoff"
+
+
+def pull_commands(remote, branch):
+    """How another machine gets the task branch. One command per line: PowerShell 5.1 has no "&&".
+
+    The last step only fast-forwards, so it works with or without an older local copy of
+    the branch and stops, changing nothing, when that copy has commits of its own.
+    """
+    return [f"git fetch {remote} {branch}", f"git switch {branch}", "git merge --ff-only FETCH_HEAD"]
+
 PUSH_RETRY_DELAYS = (2, 5)
 # Only a failure to reach the remote is retried. A remote that answered "no" is final.
 _TRANSIENT = re.compile(r"could not resolve host|connection (timed out|refused|reset)|failed to connect|"
@@ -85,6 +95,8 @@ class Tree:
     branch: str
     base_sha: str
     remote: str | None = None
+    # Branch that now holds local commits set aside when continuing from the remote.
+    kept: str | None = None
 
 
 class Workspaces:
@@ -175,8 +187,17 @@ class Workspaces:
             sha = git(repo, "rev-parse", "--verify", tracking + "^{commit}").stdout.strip()
         if local and not resume:
             raise WorkspaceError("branch_exists", "Task branch already exists")
-        if local and local != sha and git(repo, "merge-base", "--is-ancestor", local, sha, check=False).returncode:
-            raise WorkspaceError("branch_exists", "Task branch has local commits that are not on the remote")
+        kept = None
+        if local and local != sha:
+            if ("branch refs/heads/" + branch) in git(repo, "worktree", "list", "--porcelain").stdout.splitlines():
+                raise WorkspaceError("branch_exists", "Task branch is checked out in the workspace")
+            if git(repo, "merge-base", "--is-ancestor", local, sha, check=False).returncode:
+                # Commits that never reached the remote: a failed earlier attempt, or the member's
+                # own. Keep them under another name so this machine can continue the task.
+                stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+                kept = next(name for name in (f"{branch}-local-{stamp}{suffix}" for suffix in ("", *map("-{}".format, range(2, 99))))
+                            if git(repo, "show-ref", "--verify", "--quiet", "refs/heads/" + name, check=False).returncode)
+                git(repo, "branch", "-m", branch, kept)
         if not self.root.is_dir():
             ensure_runner_directory(self.config.home)
             ensure_runner_directory(self.root)
@@ -186,10 +207,14 @@ class Workspaces:
             if resume and local:
                 raise WorkspaceError("branch_exists", "Task branch is checked out in the workspace")
             raise subprocess.CalledProcessError(added.returncode, added.args, added.stdout, added.stderr)
-        return Tree(repo, dest, branch, sha, remote)
+        return Tree(repo, dest, branch, sha, remote, kept)
 
     def discard(self, tree):
         git(tree.repo, "worktree", "remove", "--force", str(tree.path))
+        if tree.path.exists():
+            # git reports success but leaves the folder when it contains a directory junction.
+            # rmtree removes a junction or link itself and never what it points to.
+            shutil.rmtree(self.location(tree.path.name))
 
     def commit(self, path, message):
         config = []
@@ -206,10 +231,20 @@ class Workspaces:
 
     def handoff_dir(self, tree, handoff):
         """The task's folder inside the checkout. The server names it; accept only the expected one."""
-        expected = HANDOFF_ROOT + "/" + tree.branch.rsplit("/", 1)[1]
-        if handoff["dir"] != expected:
+        task = tree.branch.rsplit("/", 1)[1]
+        if handoff["dir"] != HANDOFF_ROOT + "/" + task:
             raise WorkspaceError("workspace_invalid", "Unexpected handoff folder")
-        return tree.path / HANDOFF_ROOT / tree.branch.rsplit("/", 1)[1]
+        # The Runner writes here outside the agent's sandbox. The agent, or a commit on the
+        # branch, may have put a link or junction in the way that leads out of the checkout.
+        root = os.path.realpath(tree.path)
+        for parts in ((HANDOFF_ROOT,), (HANDOFF_ROOT, task)):
+            entry = tree.path.joinpath(*parts)
+            if not os.path.lexists(entry):
+                break
+            inside = os.path.normcase(os.path.realpath(entry)) == os.path.normcase(os.path.join(root, *parts))
+            if entry.is_symlink() or not entry.is_dir() or not inside:
+                raise WorkspaceError("workspace_invalid", "Handoff folder is not a plain directory inside the checkout")
+        return tree.path / HANDOFF_ROOT / task
 
     def handoff_hint(self, tree, handoff):
         """What a continuing agent is told to read first, or "" when no document exists yet."""
@@ -247,10 +282,12 @@ class Workspaces:
             "## 结果", "", clean(message).strip() or "无", "",
             "## 改动的文件", "", *(files or ["无"]), "",
             "## 接手", "", "```bash",
-            f"git fetch {tree.remote} {tree.branch}", f"git switch {tree.branch}", "```", ""])
+            *pull_commands(tree.remote, tree.branch), "```", ""])
         folder.mkdir(parents=True, exist_ok=True)
         relative = f"{handoff['dir']}/{number:02d}.md"
-        (folder / f"{number:02d}.md").write_text(text.replace("\r\n", "\n"), encoding="utf8", newline="\n")
+        # Check again now that the folder exists, and never write through an existing entry.
+        with (self.handoff_dir(tree, handoff) / f"{number:02d}.md").open("x", encoding="utf8", newline="\n") as output:
+            output.write(text.replace("\r\n", "\n"))
         # Anything the agent itself left under handoff/ belongs to this commit, never to the code commit.
         git(path, "add", "-A", "--", HANDOFF_ROOT)
         self.commit(path, f"polylogue: handoff {tree.branch.rsplit('/', 1)[1]}/{number:02d}")

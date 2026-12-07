@@ -17,7 +17,7 @@ from polylogue_runner.drivers.mock import MockDriver
 from polylogue_runner.supervisor import Supervisor
 from polylogue_runner.workspace import git
 from tests import support
-from tests.support import commit, head
+from tests.support import FailingDriver, commit, head, run_commands
 
 
 def refs(repo):
@@ -97,7 +97,8 @@ class HandoffLoopTests(WorkbenchTestCase):
         self.assertTrue(document.startswith("# 交接 01 · mock:"))
         for expected in (f"| 任务分支 | `{branch}` |", f"| 运行 | `{first['id']}` |", f"| 发起人 | {first['created_by_name']} |",
                          "| Agent | mock |", f"| 起点提交 | `{newest[:12]}` |", "## 结果\n\nA is done\n",
-                         "- `notes/a.txt`（新增）", f"git fetch origin {branch}\ngit switch {branch}\n"):
+                         "- `notes/a.txt`（新增）",
+                         f"git fetch origin {branch}\ngit switch {branch}\ngit merge --ff-only FETCH_HEAD\n"):
             self.assertIn(expected, document)
         for secret in (self.root.name, "runner-a", "member-a", self.a.token, self.a.token.split(".")[1], str(Path.home())):
             self.assertNotIn(secret.lower(), document.lower())
@@ -106,7 +107,8 @@ class HandoffLoopTests(WorkbenchTestCase):
         self.assertEqual(self.changed(result["head_sha"] + "~1"), ["notes/a.txt"])
         self.assertEqual(result["commits"], 2)
         self.assertEqual(first["handoff"], dict(path=folder + "/01.md", compare_url=None,
-                                                pull_command=f"git fetch origin {branch} && git switch {branch}"))
+                                                pull_command=f"git fetch origin {branch}\ngit switch {branch}\n"
+                                                             "git merge --ff-only FETCH_HEAD"))
         self.assertEqual((first["task_id"], first["continue_from"]), (first["id"], None))
 
         # B5: B never had the branch; it starts from A's commit, is told to read 01, and pushes 02.
@@ -174,8 +176,9 @@ class HandoffLoopTests(WorkbenchTestCase):
         refused = self.request("POST", self.url, self.b.user, json=dict(self.b.spec, prompt="x", continue_from=run["id"]))
         self.assertEqual(refused.json()["error"]["code"], "continue_unavailable")
 
-    def test_continuing_refuses_to_discard_unpushed_local_commits(self):
-        # B7: A has local commits on the task branch that never reached the remote.
+    def test_continuing_keeps_unpushed_local_commits_on_another_branch(self):
+        # B7 as revised after review: local commits that never reached the remote are not lost
+        # and no longer block this machine from continuing the task.
         first = self.run_as(self.a, "first")
         branch = first["work_branch"]
         second = self.run_as(self.b, "second", continue_from=first["id"])
@@ -183,10 +186,56 @@ class HandoffLoopTests(WorkbenchTestCase):
         git(self.a.repo, "checkout", "--quiet", branch)
         unpushed = commit(self.a.repo, "local.txt", "only on A\n", "not pushed")
         git(self.a.repo, "checkout", "--quiet", "main")
-        remote_before = refs(self.origin)
         third = self.run_as(self.a, "third", continue_from=second["id"])
-        self.assertEqual((third["status"], third["error"]["code"]), ("failed", "branch_exists"), third)
-        self.assertIsNone(third["result"])
-        self.assertEqual(head(self.a.repo, branch), unpushed)
-        self.assertEqual(refs(self.origin), remote_before)
-        self.assertFalse(self.a.supervisor.workspace.location(third["id"]).exists())
+        self.assertEqual(third["status"], "succeeded", third)
+        self.assertEqual(third["result"]["base_sha"], second["result"]["head_sha"])
+        self.assertEqual(refs(self.origin)["refs/heads/" + branch], third["result"]["head_sha"])
+        kept = git(self.a.repo, "branch", "--list", "--format=%(refname:short)", branch + "-local-*").stdout.split()
+        self.assertEqual([head(self.a.repo, name) for name in kept], [unpushed])
+        self.assertNotIn(kept[0], refs(self.origin))
+        warnings = [e["message"] for e in self.ok("GET", f"{self.url}/{third['id']}/events", self.owner)["events"]
+                    if e["type"] == "warning"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn(kept[0], warnings[0])
+        self.assertNotIn("local.txt", git(self.origin, "ls-tree", "-r", "--name-only", branch).stdout)
+
+    def test_failed_continuation_can_be_retried_on_the_same_machine(self):
+        first = self.run_as(self.a, "first")
+        with mock.patch.dict(self.b.supervisor.drivers, {"mock": FailingDriver()}):
+            failed = self.run_as(self.b, "second", continue_from=first["id"])
+        self.assertEqual((failed["status"], failed["error"]["code"]), ("failed", "usage_limit"), failed)
+        self.assertEqual(refs(self.origin)["refs/heads/" + first["work_branch"]], first["result"]["head_sha"])
+        again = self.run_as(self.b, "second try", continue_from=first["id"])
+        self.assertEqual(again["status"], "succeeded", again)
+        self.assertEqual(again["result"]["base_sha"], first["result"]["head_sha"])
+        self.assertEqual(again["result"]["handoff_path"], f"handoff/{first['id'][-8:]}/02.md")
+        kept = git(self.b.repo, "branch", "--list", "--format=%(refname:short)", first["work_branch"] + "-local-*").stdout.split()
+        self.assertEqual([head(self.b.repo, name) for name in kept], [failed["result"]["head_sha"]])
+
+    def test_pull_commands_work_as_shown_and_never_discard_local_commits(self):
+        first = self.run_as(self.a, "first")
+        branch, commands = first["work_branch"], first["handoff"]["pull_command"]
+        self.assertEqual(len(commands.splitlines()), 3)
+        self.assertNotIn("&&", commands)
+        # A clone that never had the branch.
+        fresh = support.clone(self.origin, self.root / "member-c", "Member C")
+        self.assertEqual(run_commands(fresh, commands).returncode, 0)
+        self.assertEqual((head(fresh), git(fresh, "symbolic-ref", "--short", "HEAD").stdout.strip()),
+                         (first["result"]["head_sha"], branch))
+        # A clone with an older copy of the branch: it moves forward.
+        second = self.run_as(self.b, "second", continue_from=first["id"])
+        self.assertEqual(second["handoff"]["pull_command"], commands)
+        git(fresh, "switch", "--quiet", "main")
+        self.assertEqual(run_commands(fresh, commands).returncode, 0)
+        self.assertEqual(head(fresh), second["result"]["head_sha"])
+        self.assertEqual(run_commands(self.a.repo, commands).returncode, 0)
+        self.assertEqual(head(self.a.repo), second["result"]["head_sha"])
+        git(self.a.repo, "switch", "--quiet", "main")
+        # A clone with its own commits on the branch: the last command stops and keeps them.
+        mine = commit(fresh, "mine.txt", "mine\n", "local work")
+        third = self.run_as(self.a, "third", continue_from=second["id"])
+        self.assertEqual(third["status"], "succeeded", third)
+        stopped = run_commands(fresh, commands)
+        self.assertNotEqual(stopped.returncode, 0)
+        self.assertEqual(head(fresh), mine)
+        self.assertEqual(git(fresh, "status", "--porcelain").stdout.strip(), "")

@@ -85,7 +85,7 @@ export const runnerMock: typeof httpRunner = {
         run.result = { base_sha: 'demo', head_sha: 'demo', work_branch: run.work_branch, no_changes: false,
           commits: 1, files_changed: 1, additions: 30, deletions: 0, diff_preview: '', final_message: input.prompt,
           pushed: true, remote: 'origin', handoff_path: path }
-        run.handoff = { path, pull_command: 'git fetch origin ' + run.work_branch + ' && git switch ' + run.work_branch,
+        run.handoff = { path, pull_command: ['git fetch origin ' + run.work_branch, 'git switch ' + run.work_branch, 'git merge --ff-only FETCH_HEAD'].join('\n'),
           compare_url: 'https://' + run.remote_id + '/compare/' + run.base_ref + '...' + run.work_branch + '?expand=1' }
         record(run, 'run.terminal', { status: run.status })
       }, 1200)

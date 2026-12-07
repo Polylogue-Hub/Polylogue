@@ -6,7 +6,7 @@ from polylogue_runner.drivers.mock import MockDriver
 from polylogue_runner.remote import remote_id
 from polylogue_runner.supervisor import Supervisor
 from polylogue_runner.workspace import git, origin
-from tests.support import protocol, testbed, workspace
+from tests.support import FailingDriver, link_directory, protocol, testbed, workspace
 
 
 class FakeServer:
@@ -89,9 +89,9 @@ class ExecuteTests(TestCase):
         self.config, self.ws = workspace(self.root, "runner-a", self.a)
         self.start = git(self.origin, "rev-parse", "refs/heads/main").stdout.strip()
 
-    def run_once(self, features=("publish",), prompt="write the notes", ident="1", config=None, **changes):
-        server = RunServer(list(features))
-        supervisor = Supervisor(config or self.config, server, [MockDriver()], interval=0.05)
+    def run_once(self, features=("publish",), prompt="write the notes", ident="1", config=None, driver=None, **changes):
+        server = self.server = RunServer(list(features))
+        supervisor = Supervisor(config or self.config, server, [driver or MockDriver()], interval=0.05)
         supervisor.hello()
         run = protocol("claim_response_publish")["agent_run"] | dict(
             id="arun_" + ident * 32, workspace_id=self.ws, prompt=prompt, work_branch=self.BRANCH) | changes
@@ -173,3 +173,48 @@ class ExecuteTests(TestCase):
         second = git(self.origin, "show", f"{self.BRANCH}:handoff/11111111/02.md").stdout
         self.assertIn("## 任务\n\ncarry on\n", second)
         git(self.origin, "merge-base", "--is-ancestor", first["head_sha"], result["head_sha"])
+
+    def warnings(self):
+        return [event["message"] for path, payload in self.server.posts if path.endswith("/events")
+                for event in payload["events"] if event["type"] == "warning"]
+
+    def test_failed_continuation_does_not_block_the_next_one(self):
+        # A continuing run that fails still commits its partial work locally. The next
+        # attempt on this machine must start from the remote and keep that work aside.
+        first = self.run_once()["result"]
+        resume = {"remote": "origin", "continue": True}
+        failed = self.run_once(ident="2", publish=resume, driver=FailingDriver())
+        self.assertEqual((failed["status"], failed["error"]["code"], failed["result"]["pushed"]), ("failed", "usage_limit", False))
+        partial = failed["result"]["head_sha"]
+        self.assertEqual(self.remote_branch(), first["head_sha"])
+        self.assertEqual(self.warnings(), [])
+        done = self.run_once(ident="3", publish=resume, prompt="try again")
+        self.assertEqual(done["status"], "succeeded", done)
+        self.assertEqual(done["result"]["base_sha"], first["head_sha"])
+        self.assertEqual(self.remote_branch(), done["result"]["head_sha"])
+        self.assertEqual(done["result"]["handoff_path"], "handoff/11111111/02.md")
+        kept = git(self.a, "branch", "--list", "--format=%(refname:short)", self.BRANCH + "-local-*").stdout.split()
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(git(self.a, "rev-parse", kept[0]).stdout.strip(), partial)
+        self.assertEqual(git(self.a, "show", kept[0] + ":partial.txt").stdout, "half")
+        self.assertEqual(len(self.warnings()), 1)
+        self.assertIn(kept[0], self.warnings()[0])
+        # run.started stays the first event the Runner reports.
+        events = [event["type"] for path, payload in self.server.posts if path.endswith("/events") for event in payload["events"]]
+        self.assertEqual(events[0], "run.started")
+        self.assertNotIn("partial.txt", git(self.origin, "ls-tree", "-r", "--name-only", self.BRANCH).stdout)
+
+    def test_agent_cannot_redirect_the_handoff_document_out_of_the_checkout(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+
+        class Planting(MockDriver):
+            def start(self, spec, cwd, sink):
+                (cwd / "handoff").mkdir()
+                link_directory(cwd / "handoff" / "11111111", outside)
+                return super().start(spec, cwd, sink)
+
+        done = self.run_once(driver=Planting())
+        self.assertEqual((done["status"], done["error"]["code"]), ("failed", "workspace_invalid"))
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertIsNone(self.remote_branch())

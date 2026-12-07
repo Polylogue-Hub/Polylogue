@@ -108,19 +108,42 @@ class PrepareWithRemoteTests(TestCase):
         self.assertEqual(tree.base_sha, second)
         self.ws.discard(tree)
 
-    def test_continue_refuses_to_move_a_branch_with_unpushed_commits(self):
+    def test_continue_sets_unpushed_local_commits_aside_and_starts_from_the_remote(self):
         self.push_task_branch_from_b()
         self.ws.discard(self.ws.prepare(self.resume))
         git(self.a, "checkout", "--quiet", BRANCH)
         unpushed = commit(self.a, "local.txt", "only here\n", "not pushed")
         git(self.a, "checkout", "--quiet", "main")
+        before = self.primary()
+        kept = []
         for label in ("ahead of the remote", "diverged from the remote"):
             with self.subTest(label):
-                self.assertEqual(self.error(self.resume).code, "branch_exists")
-                self.assertEqual(head(self.a, BRANCH), unpushed)
-                self.assertFalse(self.ws.location(self.resume["id"]).exists())
-            if label.startswith("ahead"):
-                self.push_task_branch_from_b("remote moved on\n")
+                tip = head(self.b, BRANCH)
+                tree = self.ws.prepare(self.resume)
+                self.assertRegex(tree.kept, "^" + BRANCH + r"-local-[0-9]{8}T[0-9]{6}Z(-[0-9]+)?$")
+                self.assertEqual(head(self.a, tree.kept), unpushed)
+                self.assertEqual((tree.base_sha, head(self.a, BRANCH), head(tree.path)), (tip, tip, tip))
+                self.assertFalse((tree.path / "local.txt").exists())
+                self.assertEqual(self.primary(), before)
+                kept.append(tree.kept)
+                self.ws.discard(tree)
+            # Put the same commits back on the task branch and let the remote move on.
+            git(self.a, "branch", "-f", BRANCH, unpushed)
+            self.push_task_branch_from_b(f"remote moved on after {label}\n")
+        self.assertEqual(len(set(kept)), 2)
+        for name in kept:
+            self.assertEqual(head(self.a, name), unpushed)
+
+    def test_continue_leaves_no_kept_branch_when_nothing_is_set_aside(self):
+        self.push_task_branch_from_b()
+        tree = self.ws.prepare(self.resume)
+        self.assertIsNone(tree.kept)
+        self.ws.discard(tree)
+        self.push_task_branch_from_b("newer\n")
+        tree = self.ws.prepare(self.resume)
+        self.assertIsNone(tree.kept)
+        self.assertEqual(git(self.a, "branch", "--list", "*-local-*").stdout.strip(), "")
+        self.ws.discard(tree)
 
     def test_continue_refuses_a_branch_checked_out_in_the_workspace(self):
         self.push_task_branch_from_b()
@@ -130,6 +153,10 @@ class PrepareWithRemoteTests(TestCase):
         self.push_task_branch_from_b("newer\n")
         self.assertEqual(self.error(self.resume).code, "branch_exists")
         self.assertEqual(head(self.a), held)
+        # Also when the checked-out branch has commits of its own: it is never renamed under the member.
+        mine = commit(self.a, "mine.txt", "mine\n", "member's own")
+        self.assertEqual(self.error(self.resume).code, "branch_exists")
+        self.assertEqual((head(self.a), git(self.a, "symbolic-ref", "--short", "HEAD").stdout.strip()), (mine, BRANCH))
 
     def test_continue_without_the_branch_on_the_remote(self):
         self.assertEqual(self.error(self.resume).code, "remote_unavailable")

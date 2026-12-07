@@ -5,7 +5,7 @@ from unittest import TestCase
 
 from polylogue_runner.protocol import Buffer
 from polylogue_runner.workspace import Workspaces, WorkspaceError, git
-from tests.support import head, testbed, workspace
+from tests.support import head, link_directory, testbed, workspace
 
 BRANCH = "polylogue/arun/11111111"
 FOLDER = "handoff/11111111"
@@ -41,6 +41,7 @@ EXPECTED = """# 交接 01 · 在 README 末尾追加一行说明
 ```bash
 git fetch origin polylogue/arun/11111111
 git switch polylogue/arun/11111111
+git merge --ff-only FETCH_HEAD
 ```
 """
 
@@ -170,5 +171,45 @@ class HandoffTests(TestCase):
                     self.ws.finalize(tree, "ok", self.note(tree, dir=folder))
                 self.assertEqual(caught.exception.code, "workspace_invalid")
                 self.assertEqual(head(self.a, BRANCH), tree.base_sha)
+                self.ws.discard(tree)
+                git(self.a, "branch", "-D", BRANCH)
+
+    def test_handoff_folder_that_leads_out_of_the_checkout_is_refused(self):
+        # The Runner writes the document outside the agent's sandbox, so a link or junction
+        # planted by the agent must not redirect that write.
+        outside = self.root / "outside"
+        outside.mkdir()
+
+        def junction_at_task(tree):
+            (tree.path / "handoff").mkdir()
+            link_directory(tree.path / "handoff" / "11111111", outside)
+
+        def junction_at_root(tree):
+            (outside / "11111111").mkdir(exist_ok=True)
+            link_directory(tree.path / "handoff", outside)
+
+        def junction_inside(tree):
+            (tree.path / "elsewhere").mkdir()
+            (tree.path / "handoff").mkdir()
+            link_directory(tree.path / "handoff" / "11111111", tree.path / "elsewhere")
+
+        def plain_file(tree):
+            (tree.path / "handoff").write_text("not a folder", encoding="utf8")
+
+        for plant in (junction_at_task, junction_at_root, junction_inside, plain_file):
+            with self.subTest(plant.__name__):
+                tree = self.ws.prepare(self.spec)
+                (tree.path / "code.txt").write_text("work\n", encoding="utf8")
+                plant(tree)
+                with self.assertRaises(WorkspaceError) as caught:
+                    self.ws.finalize(tree, "done", self.note(tree))
+                self.assertEqual(caught.exception.code, "workspace_invalid")
+                self.assertEqual([entry.name for entry in outside.iterdir() if entry.is_file()], [])
+                self.assertEqual(list((outside / "11111111").iterdir()) if (outside / "11111111").exists() else [], [])
+                self.assertFalse((tree.path / "elsewhere" / "01.md").exists())
+                self.assertEqual(head(self.a, BRANCH), tree.base_sha)
+                if plant is not plain_file:
+                    with self.assertRaises(WorkspaceError):
+                        self.ws.handoff_hint(tree, dict(dir=FOLDER))
                 self.ws.discard(tree)
                 git(self.a, "branch", "-D", BRANCH)

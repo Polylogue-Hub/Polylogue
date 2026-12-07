@@ -81,6 +81,7 @@ GitHub：成员对这条分支开 PR，验证和合并都在 GitHub 上做
 ```
 
 - 没有名为 `origin` 的远端时 `remote` 为 `null`。
+- `name` 必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`（验收后补充）。它会出现在给成员复制的命令里，不能是任意文本。
 - `id` 的算法只在 Runner 里实现：
   - 网络地址：取主机和路径，去掉协议、用户信息、端口、末尾的 `.git` 和 `/`，全部小写。`https://github.com/Polylogue-Hub/Polylogue.git` 和 `git@github.com:Polylogue-Hub/Polylogue.git` 都得到 `github.com/polylogue-hub/polylogue`。
   - 本地路径或 `file://`：`"local:" + sha256(规范化后的绝对路径)[:12]`。路径本身不上报。Windows 上先转小写、统一成正斜杠再哈希。
@@ -114,6 +115,8 @@ GitHub：成员对这条分支开 PR，验证和合并都在 GitHub 上做
 {"pushed": true, "remote": "origin", "handoff_path": "handoff/3f9a2c11/02.md"}
 ```
 
+`remote` 的格式同 4.2 的 `name`；`handoff_path` 必须匹配 `^handoff/[0-9a-f]{8}/[0-9]{2,}\.md$`（验收后补充）。
+
 `pushed`：任务分支已在远端，且远端的值等于 `head_sha`。
 
 ### 4.6 新错误码
@@ -134,9 +137,11 @@ GitHub：成员对这条分支开 PR，验证和合并都在 GitHub 上做
 ```json
 {"handoff": {
   "path": "handoff/3f9a2c11/02.md",
-  "pull_command": "git fetch origin polylogue/arun/3f9a2c11 && git switch polylogue/arun/3f9a2c11",
+  "pull_command": "git fetch origin polylogue/arun/3f9a2c11\ngit switch polylogue/arun/3f9a2c11\ngit merge --ff-only FETCH_HEAD",
   "compare_url": "https://github.com/polylogue-hub/polylogue/compare/main...polylogue/arun/3f9a2c11?expand=1"}}
 ```
+
+`pull_command` 是三行，每行一条命令（验收后修改）：Windows 自带的 PowerShell 5.1 不支持 `&&`。最后一行只做快进：本机没有这条分支、或有一份旧的，都能到达远端最新提交；本机分支上有自己的提交时它会停下，不改动任何东西。命令里的远端名用服务端下发时记录的值，不用 Runner 回报的 `result.remote`。
 
 `compare_url` 只在 `remote_id` 以 `github.com/` 开头时给出，其中的基准分支是任务链第一次运行的 `base_ref`。其余情况为 `null`。
 
@@ -157,7 +162,7 @@ GitHub：成员对这条分支开 PR，验证和合并都在 GitHub 上做
 1. 用同样的方式拉取 `<work_branch>`。失败：`remote_unavailable`。
 2. 起点是 `refs/remotes/<remote>/<work_branch>`。`run.started` 里的 `base_sha` 就是它。
 3. 本机没有这条分支：从起点创建。
-4. 本机已有这条分支：它是起点的祖先（或与之相同）时，把它移到起点；否则说明本机有没推上去的提交，报 `branch_exists`，不动它。
+4. 本机已有这条分支：它是起点的祖先（或与之相同）时，把它移到起点。否则说明本机有没推上去的提交（上一次接手失败留下的半成品，或成员自己的提交）：把它改名为 `polylogue/arun/<任务号>-local-<时间戳>` 保留，再从起点创建任务分支，并发一条 `warning` 事件写明旧提交保存在哪条分支。分支正被成员自己的检出占用时报 `branch_exists`。（2026-12-07 验收后修订，见 [review-phase2.md](review-phase2.md) 的 R2。）
 
 不带 `publish` 时保持第一阶段的行为。
 
@@ -200,12 +205,14 @@ GitHub：成员对这条分支开 PR，验证和合并都在 GitHub 上做
   ```bash
   git fetch origin polylogue/arun/3f9a2c11
   git switch polylogue/arun/3f9a2c11
+  git merge --ff-only FETCH_HEAD
   ```
   ````
 
 - 「改动的文件」取自代码提交相对起点的差异，不含 `handoff/`。没有代码改动时写「无」。
 - 提示词和最终回复写入前要过 `protocol.py` 现有的路径与令牌清洗。文档里不出现本机路径、Runner 名、设备名。
 - 统一用 LF 换行、UTF-8 编码。
+- 写入前确认 `handoff` 和 `handoff/<任务号>` 是工作树内的真实目录，不是符号链接、目录联接或文件；否则报 `workspace_invalid`，不写（验收后补充）。Runner 在 Agent 的沙箱之外写这份文档，不能让工作树里的链接把它引到别处。
 
 写了交接文档就一定有改动，所以带 `handoff` 的成功运行不会出现 `no_changes`。纯规划类的任务（Agent 只给方案、不改代码）也因此能把方案交给下一个人。
 
@@ -297,7 +304,7 @@ GitHub：成员对这条分支开 PR，验证和合并都在 GitHub 上做
 | B4 | 交接文档：分支上有 `handoff/<任务号>/01.md`，内容符合模板，不含本机路径和令牌；它在单独的提交里，代码提交不碰 `handoff/`；运行对象带 `pull_command` | 端到端测试 |
 | B5 | 接手：B 的工作区此前没有这条分支，接手后 `base_sha` 等于 A 的 `head_sha`，提示词里有阅读提示，B 推送后远端分支等于 B 的 `head_sha` 且包含 A 的提交，目录里多出 `02.md` | 端到端测试 |
 | B6 | 来回：A 再接手 B 的结果，本机旧分支被移到远端最新值，产生 `03.md` | 端到端测试 |
-| B7 | 不覆盖：远端分支比本机新时推送得到 `failed(push_failed)`，远端不变，本机提交保留；本机有未推送提交时接手得到 `branch_exists` | 端到端测试 |
+| B7 | 不覆盖：远端分支比本机新时推送得到 `failed(push_failed)`，远端不变，本机提交保留；本机有未推送提交时接手，这些提交被改名保留，运行从远端最新值开始（验收后修改，见 5.1） | 端到端测试 |
 | B8 | 接手的限制：上一次运行未推送、不在同一房间、工作区远端不一致，分别得到对应的 400 | 接口测试 |
 | B9 | 兼容：不带新字段的旧 Runner 请求照常工作，运行按第一阶段的方式结束；新 Runner 面对没有 `features` 的服务端时不发新字段、不拉取、不推送 | 接口测试加 Runner 单元测试 |
 | B10 | 安全：推送命令只含一条引用、不带强制；联网命令不会等待交互输入；事件、错误信息、交接文档里没有令牌、凭据、本机路径 | 单元测试加代码审查 |

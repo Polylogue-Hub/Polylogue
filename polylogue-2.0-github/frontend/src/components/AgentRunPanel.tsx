@@ -161,7 +161,7 @@ export function AgentRunPanel({ room, userId, runs, version, subscribe }: {
           <pre style={{ overflow: 'auto' }}>{chosen.result.diff_preview}</pre></details>}
         {chosen.handoff ? <div className="col gap2"><b>已推送，可以交接</b>
           {chosen.handoff.path && <small>交接文档：<code>{chosen.handoff.path}</code></small>}
-          <code>{chosen.handoff.pull_command}</code>
+          <pre style={{ overflow: 'auto', margin: 0 }}>{chosen.handoff.pull_command}</pre>
           <div className="row gap2"><button type="button" className="btn sm" onClick={() => navigator.clipboard.writeText(chosen.handoff!.pull_command)
             .then(() => setCopied(chosen.id), () => setError('复制失败，请手动选择命令复制'))}>{copied === chosen.id ? '已复制' : '复制拉取命令'}</button>
             {chosen.handoff.compare_url && <a className="btn sm" href={chosen.handoff.compare_url} target="_blank" rel="noreferrer">在 GitHub 上开 PR</a>}

@@ -916,7 +916,7 @@ export interface AgentRun {
   task_id?: string
   continue_from?: string | null
   remote_id?: string | null
-  /** 分支已推送到远端后才有：交接文档路径、拉取命令、开 PR 的链接（仅 GitHub）。 */
+  /** 分支已推送到远端后才有：交接文档路径、拉取命令（多行，每行一条）、开 PR 的链接（仅 GitHub）。 */
   handoff?: { path: string | null; pull_command: string; compare_url: string | null } | null
   status: 'queued' | 'claimed' | 'running' | 'succeeded' | 'cancelled' | 'failed'
   last_seq: number

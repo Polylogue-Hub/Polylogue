@@ -28,8 +28,13 @@ class Driver(Wire):
     capabilities: Capabilities
 
 
+# These two values end up in commands that members copy, so they are identifiers, not free text.
+RemoteName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")]
+HandoffPath = Annotated[str, StringConstraints(pattern=r"^handoff/[0-9a-f]{8}/[0-9]{2,}[.]md$", max_length=400)]
+
+
 class Remote(Wire):
-    name: Short
+    name: RemoteName
     id: Annotated[str, StringConstraints(min_length=1, max_length=400)]
 
 
@@ -144,8 +149,8 @@ class Result(Wire):
     diff_preview: str = Field(max_length=20000)
     final_message: str = Field(max_length=30000)
     pushed: bool = False
-    remote: Short | None = None
-    handoff_path: Annotated[str, StringConstraints(min_length=1, max_length=400)] | None = None
+    remote: RemoteName | None = None
+    handoff_path: HandoffPath | None = None
 
 
 class Failure(Wire):

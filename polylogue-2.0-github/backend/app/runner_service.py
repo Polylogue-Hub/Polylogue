@@ -31,19 +31,29 @@ def pushed(run):
     return bool(run["status"] == "succeeded" and (run.get("result") or {}).get("pushed"))
 
 
+def pull_command(remote, branch):
+    """One command per line; Windows PowerShell 5.1 cannot chain with "&&".
+
+    The last line only fast-forwards: it brings an older local copy of the branch up to date
+    and stops without changing anything when that copy has commits of its own.
+    """
+    return "\n".join([f"git fetch {remote} {branch}", f"git switch {branch}", "git merge --ff-only FETCH_HEAD"])
+
+
 def handoff(run):
     """What another member needs to take the task over. None until the branch is on the remote."""
     if not pushed(run):
         return None
     result, branch = run["result"], run["work_branch"]
-    remote = result.get("remote") or "origin"
+    # The name this server sent to the Runner, never the one the Runner reported back.
+    remote = run.get("_remote") or "origin"
     compare = None
     if (run.get("remote_id") or "").startswith("github.com/"):
         # Opens GitHub's "new pull request" page; nothing is created until the member confirms there.
         compare = (f"https://{quote(run['remote_id'], safe='/')}/compare/"
                    f"{quote(run['base_ref'], safe='/')}...{quote(branch, safe='/')}?expand=1")
     return dict(path=result.get("handoff_path"),
-                pull_command=f"git fetch {remote} {branch} && git switch {branch}", compare_url=compare)
+                pull_command=pull_command(remote, branch), compare_url=compare)
 
 
 def view(run):

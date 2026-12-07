@@ -62,6 +62,21 @@
 
 测试时遇到的环境问题：后端测试偶尔有 1 项失败，都是 `tests/test_workbench.py` 里的既有测试在清理临时目录时报 `PermissionError: [WinError 32]`（文件被另一个进程占用），与 Runner 无关，重跑即过。出现时先看失败的是不是这一类。
 
+### 0.1 验收后的修复（2026-12-07）
+
+审查方的验收结果在 `review-phase2.md`：B1–B12 通过（B10 部分通过），8 条偏离可以接受，四个问题需要修。四个问题在同一个提交里修完（T9 之后的那个提交），修完后测试基准是后端 88 项、Runner 69 项（另有 1 项仅 POSIX）、节点 3 项。
+
+| 问题 | 修法 | 测试 |
+| --- | --- | --- |
+| R1 交接目录可被换成指向工作树之外的链接 | 写入前确认 `handoff` 与 `handoff/<任务号>` 是工作树内的真实目录，否则 `workspace_invalid`；文件用独占方式创建 | `test_handoff.py::test_handoff_folder_that_leads_out_of_the_checkout_is_refused`、`test_supervisor.py::test_agent_cannot_redirect_the_handoff_document_out_of_the_checkout` |
+| R2 接手失败后这台电脑再也接不了 | 接手时本机分支上未推送的提交改名保存到 `<任务分支>-local-<时间>`，从远端开始，并发一条 `warning`。`branch_exists` 只留给分支被检出占用的情况（方案 5.1 第 4 条已由审查方修改） | `test_workspace_publish.py::test_continue_sets_unpushed_local_commits_aside_and_starts_from_the_remote`、`test_supervisor.py::test_failed_continuation_does_not_block_the_next_one`、`test_runner_handoff.py` 的 `test_continuing_keeps_unpushed_local_commits_on_another_branch` 与 `test_failed_continuation_can_be_retried_on_the_same_machine` |
+| R3 拉取命令里混入 Runner 上报的原文 | `remote.name`、`result.remote` 限制为标识符，`handoff_path` 限制为 `handoff/<8 位十六进制>/NN.md`；命令里的远端名用服务端下发时记录的值 | `test_runner_publish.py::test_text_from_a_runner_never_reaches_the_command_members_copy` |
+| R4 拉取命令在 PowerShell 5.1 里不能执行 | 改成三行：`git fetch`、`git switch`、`git merge --ff-only FETCH_HEAD`；界面用 `<pre>` 显示；交接文档同步 | `test_runner_handoff.py::test_pull_commands_work_as_shown_and_never_discard_local_commits`；另在本机 PowerShell 5.1 里实际执行过 |
+
+修复时另外发现并处理的一处：工作树里有目录联接时，`git worktree remove --force` 返回成功却把目录留在磁盘上。`discard` 现在会清掉残留目录。实测两种删除方式都不会顺着联接删除外面的文件。
+
+没有处理的：`review-phase2.md` 第 3 节的建议 N1–N5（不阻断合并），留待负责人决定。
+
 ## 1. 分工
 
 | 角色 | 谁 | 做什么 |

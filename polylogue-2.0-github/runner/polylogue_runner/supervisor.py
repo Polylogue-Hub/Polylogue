@@ -166,6 +166,9 @@ class Supervisor:
                 spec = RunSpec(ident, prompt, run["model"], run["policy"]["mode"], run["policy"]["timeout_s"])
                 sink.emit("run.started", driver=info.name, driver_version=info.version, model=spec.model,
                           base_sha=tree.base_sha, work_branch=run["work_branch"])
+                if tree.kept:
+                    sink.emit("warning", message="The local task branch had commits that are not on the remote. "
+                              f"They are kept on branch {tree.kept}; this run starts from the remote.")
                 if beat.cancel.is_set() or beat.rejection is not None:
                     outcome = DriverOutcome("interrupted")
                 else:
@@ -207,7 +210,8 @@ class Supervisor:
                                                             dict(code=exc.code, message=str(exc)))
             except Exception as exc:
                 status = "failed"
-                outcome = DriverOutcome("failed", error=dict(code="internal", message=str(exc)))
+                code = exc.code if isinstance(exc, WorkspaceError) else "internal"
+                outcome = DriverOutcome("failed", error=dict(code=code, message=str(exc)))
             finally:
                 beat.close()
         if beat.lost.is_set():
