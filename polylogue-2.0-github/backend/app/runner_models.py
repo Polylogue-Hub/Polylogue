@@ -28,10 +28,17 @@ class Driver(Wire):
     capabilities: Capabilities
 
 
+class Remote(Wire):
+    name: Short
+    id: Annotated[str, StringConstraints(min_length=1, max_length=400)]
+
+
 class Workspace(Wire):
     id: Annotated[str, StringConstraints(pattern=r"^ws_[0-9a-f]{12}$")]
     name: Short
     default_branch: Short
+    # Sent only by a Runner that saw "publish" in the hello response.
+    remote: Remote | None = None
 
 
 class Hello(Wire):
@@ -136,11 +143,15 @@ class Result(Wire):
     deletions: Count
     diff_preview: str = Field(max_length=20000)
     final_message: str = Field(max_length=30000)
+    pushed: bool = False
+    remote: Short | None = None
+    handoff_path: Annotated[str, StringConstraints(min_length=1, max_length=400)] | None = None
 
 
 class Failure(Wire):
     code: Literal["workspace_invalid", "base_ref_not_found", "branch_exists", "driver_unavailable",
-                  "driver_failed", "usage_limit", "timeout", "protocol_error", "internal"]
+                  "driver_failed", "usage_limit", "timeout", "protocol_error", "internal",
+                  "remote_unavailable", "push_failed"]
     message: str = Field(max_length=8000)
 
 

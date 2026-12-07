@@ -34,6 +34,8 @@ class LimitedRoute(APIRoute):
 runner_router = APIRouter(prefix="/api", route_class=LimitedRoute)
 DEVICE = "/runner/v1"
 LIMITS = dict(claim_wait_s=20, heartbeat_s=5, lease_ttl_s=s.TTL, max_events_per_batch=100, max_body_bytes=200000)
+# A Runner sends the optional v1 additions only after it sees the matching feature here.
+FEATURES = ["publish"]
 
 
 class RunnerHub:
@@ -97,7 +99,7 @@ async def hello(data: m.Hello, request: Request):
                 s.fail(db, run, "runner_lost", instant, notices)
     publish(request, notices)
     return dict(runner={k: runner[k] for k in ("id", "name", "owner_id")}, protocol=1,
-                server_time=instant.isoformat(), limits=LIMITS)
+                server_time=instant.isoformat(), limits=LIMITS, features=FEATURES)
 
 
 @runner_router.post(DEVICE + "/claim")

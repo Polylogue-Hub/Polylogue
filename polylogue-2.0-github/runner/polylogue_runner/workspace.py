@@ -9,6 +9,7 @@ import tempfile
 
 from .config import ensure_runner_directory
 from .proc import environment, executable
+from .remote import remote_id
 
 
 class WorkspaceError(RuntimeError):
@@ -29,6 +30,18 @@ def repository(path):
         return Path(git(path, "rev-parse", "--show-toplevel").stdout.strip()).resolve(strict=True)
     except (OSError, subprocess.SubprocessError) as exc:
         raise WorkspaceError("workspace_invalid", "Registered Git workspace is unavailable") from exc
+
+
+def origin(path):
+    """The workspace's `origin` remote as reported to the server, or None without one."""
+    try:
+        repo = repository(path)
+    except WorkspaceError:
+        return None
+    url = git(repo, "remote", "get-url", "origin", check=False)
+    if url.returncode or not url.stdout.strip():
+        return None
+    return dict(name="origin", id=remote_id(url.stdout.strip(), repo))
 
 
 @dataclass(frozen=True)

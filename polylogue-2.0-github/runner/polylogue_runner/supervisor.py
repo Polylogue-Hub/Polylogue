@@ -91,6 +91,7 @@ class Supervisor:
         self.drivers = {d.name: d for d in drivers}
         self.workspace = workspace or Workspaces(config)
         self.interval = interval
+        self.features = frozenset()
 
     def hello(self):
         cards = []
@@ -98,10 +99,20 @@ class Supervisor:
             info = asdict(driver.probe())
             info.pop("detail")
             cards.append(info)
-        return self.client.post("hello", dict(protocol=1, runner_version=__version__,
-                                device=dict(name=platform.node() or "Runner", os=platform.system()+"-"+platform.machine()),
-                                drivers=cards, workspaces=[{k: w[k] for k in ("id", "name", "default_branch")}
-                                for w in self.config.data["workspaces"].values()], slots=1, active_agent_run_ids=[]))
+        spaces = [{k: w[k] for k in ("id", "name", "default_branch")} for w in self.config.data["workspaces"].values()]
+        payload = dict(protocol=1, runner_version=__version__,
+                       device=dict(name=platform.node() or "Runner", os=platform.system()+"-"+platform.machine()),
+                       drivers=cards, workspaces=spaces, slots=1, active_agent_run_ids=[])
+        reply = self.client.post("hello", payload)
+        self.features = frozenset(reply.get("features") or ())
+        if "publish" in self.features:
+            # The wire models are strict: an older server rejects fields it does not know,
+            # so the remotes go out in a second hello, once the server has offered the feature.
+            from .workspace import origin
+            for space, saved in zip(spaces, self.config.data["workspaces"].values()):
+                space["remote"] = origin(saved["path"])
+            reply = self.client.post("hello", payload)
+        return reply
 
     def run(self, once=False):
         with self.workspace.lock():

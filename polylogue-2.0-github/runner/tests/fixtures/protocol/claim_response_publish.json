@@ -1,0 +1,29 @@
+{
+  "agent_run": {
+    "id": "arun_11111111111111111111111111111111",
+    "session_id": "room_demo",
+    "driver": "mock",
+    "model": null,
+    "prompt": "Add notes",
+    "workspace_id": "ws_3f9a2c11b0d4",
+    "base_ref": "main",
+    "work_branch": "polylogue/arun/11111111",
+    "policy": {
+      "mode": "workspace_write",
+      "timeout_s": 1800
+    },
+    "attempt": 1,
+    "publish": {
+      "remote": "origin",
+      "continue": false
+    },
+    "handoff": {
+      "dir": "handoff/11111111",
+      "author": "Demo"
+    }
+  },
+  "lease": {
+    "fencing_token": 1,
+    "ttl_s": 60
+  }
+}
