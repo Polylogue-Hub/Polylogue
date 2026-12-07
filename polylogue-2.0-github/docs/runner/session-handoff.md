@@ -30,11 +30,10 @@
 | --- | --- |
 | 工作仓库 | `C:\Users\17496\Documents\Codex\2026-12-06\new-chat-2\Polylogue`，代码在 `polylogue-2.0-github/` |
 | 远端 | `https://github.com/Polylogue-Hub/Polylogue`。本地克隆的 fetch 只跟踪 `main`，看其他分支用 `git ls-remote origin` |
-| 第一阶段 | `feat/runner-phase1` @ `e8c7d9b`，已推送 |
-| 第二阶段 | `feat/runner-phase2` @ `a35ebed`，已推送 |
-| 第三阶段 | `feat/runner-phase3` @ `4b01c24`（代码到 `ec410c4`，最后一个提交是验收文档），验收通过。写本文时远端还没有这条分支，推送和合并由负责人做，动手前用 `git ls-remote origin` 确认 |
-| 第四阶段的基线 | 从 `feat/runner-phase3` 切出 `feat/runner-phase4`，除非负责人届时已把前几阶段合进 `main` |
-| 未入库 | `.codex/`（Codex 自动生成，不要提交）、本文的这次重写、`roadmap.md` 的一处状态修改 |
+| 第一、二阶段 | 已合并进 `main`（PR #2、#3） |
+| 第三阶段 | `feat/runner-phase3` @ `f12199f`（代码到 `ec410c4`，后两个提交是验收文档和本文），验收通过，已由 PR #4 合并进 `main`（合并提交 `45b31c4`） |
+| 第四阶段的基线 | `origin/main` @ `45b31c4`。本地的 `main` 分支落后，先 `git switch main` 再 `git pull --ff-only origin main`，然后切出 `feat/runner-phase4` |
+| 未入库 | `.codex/`（Codex 自动生成，不要提交）、本文在合并之后的一次小改（合并状态、拆分顺序）。由实现方并进 `feat/runner-phase4` 的第一个提交 |
 | 测试基准（`ec410c4`，Git Bash） | 后端 98 项加 31 个子测试、Runner 76 项（另跳过 1 项仅 POSIX）、节点 3 项通过；前端 `typecheck` 与 `build` 通过 |
 
 文档都在 `polylogue-2.0-github/docs/runner/`：
@@ -97,7 +96,12 @@
 - 运行记录里的 `agent_name` 与 `agent_role`，共享记忆可以按角色归档规划和检测的结论。
 - `proc.environment()` 会去掉所有 `POLYLOGUE_` 开头的环境变量再启动 Agent 子进程。要给 Agent 传东西时注意这一条。
 
-这个阶段有两块相对独立的内容。按「不一次做出完整品」，先想清楚要不要拆成两个方案或两批任务、先做哪一块，把你的建议和理由给负责人定。
+**拆成两批做，负责人已同意（2026-12-07）**：这个阶段有两块相对独立的内容，按「不一次做出完整品」分开。上一个审查会话建议的顺序是先做共享记忆，再做借用模型，负责人表示支持：
+
+- 共享记忆大部分在服务端，做完就能在规划、执行、检测三步之间用上。
+- 借用模型取决于上面的第 3 个问题，实测结果可能改变方案的形状，不该让它卡住另一块。
+
+这个顺序是在没有读过 `workbench_memory.py` 和 `mcp_server.py` 的情况下定的，「共享记忆已有基础、风险小」只是按路线图和文件名的判断。你查清现状后如果有相反的证据，向负责人提出来再定；没有的话就按这个顺序，先只写第一批（共享记忆）的方案和给 Astra 的交接文档，第二批等第一批验收后再写。借用模型的第 3 个问题可以提前实测，把结果记下来。
 
 不在本阶段的：界面分 Work 区和 Chat 区、删除圆桌讨论等旧功能（阶段 5）。`review-phase3.md` 第 3 节的 N4 也留到阶段 5。
 
