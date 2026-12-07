@@ -15,23 +15,34 @@ _POWERSHELL = re.compile(
 )
 
 
+_USERINFO_LIMIT = 1024
+_USERINFO = rf"[^/\s@]{{1,{_USERINFO_LIMIT}}}@"
+_URL_USERINFO = re.compile(rf"://{_USERINFO}")
+_URL_TAIL = re.compile(rf"://[^/\s@]{{0,{_USERINFO_LIMIT}}}\Z|:/?\Z")
+
+
 def path_spellings(path):
     native = str(path)
     escaped = native.replace("\\", "\\\\")
-    return sorted({native, escaped, escaped.replace("\\", "\\\\"), path.as_posix()},
-                  key=len, reverse=True)
+    posix = path.as_posix()
+    spellings = {native, escaped, escaped.replace("\\", "\\\\"), posix}
+    if re.match(r"^[A-Za-z]:/", posix):
+        spellings.add("/" + posix[0].lower() + posix[2:])
+    return sorted(spellings, key=len, reverse=True)
 
 
 class Buffer:
-    def __init__(self, token, path):
+    def __init__(self, token, path, runner_home=None):
         self.token = token
         paths = [(p, ".") for p in path_spellings(path)]
         paths.extend((p, "~") for p in path_spellings(Path.home()))
-        windows = bool(re.match(r"^[A-Za-z]:", str(path)))
+        if runner_home is not None:
+            paths.extend((p, "[runner]") for p in path_spellings(runner_home))
+        windows = any(re.match(r"^[A-Za-z]:", p) for p, _ in paths)
         self.path_rules = [(re.compile(re.escape(p), re.IGNORECASE if windows else 0), replacement)
                            for p, replacement in paths]
         self.secrets = [token, *(p for p, _ in paths)]
-        self.patterns = [pattern for pattern, _ in self.path_rules]
+        self.patterns = [_URL_USERINFO, *(pattern for pattern, _ in self.path_rules)]
         if token:
             self.patterns.append(re.compile(re.escape(token)))
         self.lock = threading.Lock()
@@ -50,7 +61,8 @@ class Buffer:
         begins the worktree path), and cleaning the shorter one early would leave the
         rest of the longer one unmatched.
         """
-        cut = len(text)
+        url_tail = _URL_TAIL.search(text)
+        cut = url_tail.start() if url_tail else len(text)
         for secret in self.secrets:
             for size in range(min(len(text), len(secret) - 1), len(text) - cut, -1):
                 # Ignoring case can only hold back more than the cleaning rules would match.
@@ -69,6 +81,7 @@ class Buffer:
 
     def clean(self, value):
         if isinstance(value, str):
+            value = _URL_USERINFO.sub("://", value)
             if self.token:
                 value = value.replace(self.token, "[redacted]")
             value = _POWERSHELL.sub(r"\1", value)

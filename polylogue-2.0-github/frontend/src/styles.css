@@ -543,6 +543,9 @@ svg.i { flex: none; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-
 .dpane-col { display: flex; flex-direction: column; gap: 9px; }
 .dpane-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .wt-card { border: 1px solid var(--border); border-radius: 8px; padding: 9px; display: flex; flex-direction: column; gap: 5px; background: var(--bg); }
+.runner-run-card { margin-block: 10px; }
+.runner-run-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.runner-run-command { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; user-select: text; }
 .wt-card.paused { opacity: .6; }
 .wt-agent { font-size: 12.5px; }
 .wt-br { font-size: 10.5px; color: var(--mfg); word-break: break-all; }

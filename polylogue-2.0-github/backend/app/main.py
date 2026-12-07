@@ -20,8 +20,8 @@ from .auth import (
     same_origin,
 )
 from .config import Settings
-from .db import Store
-from .runner_service import room_runs
+from .db import Store, now
+from .runner_service import room_agents, room_runs
 from .runner_api import RunnerHub, recycle, runner_router
 from .links import links
 from .mcp_server import mcp_router
@@ -60,7 +60,10 @@ def create_app(settings: Settings | None = None):
                         db.put("settings", "seed_admin", user["id"])
                     db.put("settings", "fake_seeded", True)
             migrate_auth_data(db, settings_now)
-            workbench.snapshot_extras.append(lambda room, uid: {"agent_runs": room_runs(db, room["id"], 20)})
+            workbench.snapshot_extras.append(lambda room, uid: {
+                "agent_runs": room_runs(db, room["id"], 20),
+                "runner_agents": room_agents(db, room, now()),
+            })
             state.runner_hub = RunnerHub()
             workbench.spawn(recycle(state))
             yield

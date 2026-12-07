@@ -79,14 +79,17 @@ class ProtocolTests(unittest.TestCase):
         path = home / ".polylogue-runner" / "worktrees" / "arun_0abc"
         token = "rn_0123.secret-value"
         cases = []
-        for target, replacement in ((path, "."), (home, "~")):
+        runner_home = PureWindowsPath(r"D:\Other\Runner")
+        for target, replacement in ((path, "."), (home, "~"), (runner_home, "[runner]")):
             double = str(target).replace("\\", "\\\\")
             for label, spelling, sep in (("native", str(target), "\\"), ("double", double, "\\" * 2),
                                          ("quad", double.replace("\\", "\\\\"), "\\" * 4),
-                                         ("slash", target.as_posix(), "/")):
+                                         ("slash", target.as_posix(), "/"),
+                                         ("bash", "/" + target.drive[0].lower() + target.as_posix()[2:], "/")):
                 cases.append((f"{replacement} {label}", spelling, sep, replacement))
-        self.assertEqual({spelling for _, spelling, _, _ in cases[:4]}, set(path_spellings(path)))
+        self.assertEqual({spelling for _, spelling, _, _ in cases[:5]}, set(path_spellings(path)))
         cases.append(("token", token, "/", "[redacted]"))
+        cases.append(("url", "https://user:private@host.example", "/", "https://host.example"))
         rng = random.Random(0)
         with mock.patch("polylogue_runner.protocol.Path.home", return_value=home):
             for label, secret, sep, replacement in cases:
@@ -99,9 +102,21 @@ class ProtocolTests(unittest.TestCase):
                     splits.append([text[a:b] for a, b in zip([0, *cuts], [*cuts, len(text)])])
                 for parts in splits:
                     with self.subTest(secret=label, parts=[len(part) for part in parts][:7]):
-                        sent = self.stream(Buffer(token, path), parts)
+                        sent = self.stream(Buffer(token, path, runner_home), parts)
                         self.assertEqual("".join(sent), expected)
                         self.assertNotIn("", sent)
+
+    def test_streaming_url_redaction_is_bounded(self):
+        path = PureWindowsPath(r"C:\Users\sample\tree")
+        for length in (1024, 1025):
+            value = "https://" + "u" * length + "@example.org/repo"
+            expected = "https://example.org/repo" if length == 1024 else value
+            for parts in ([value], list(value), [value[:8], value[8:-20], value[-20:]]):
+                with self.subTest(length=length, parts=len(parts)):
+                    self.assertEqual("".join(self.stream(Buffer("", path), parts)), expected)
+        buffer = Buffer("", path)
+        buffer.delta("i", "text", "scheme://" + "u" * 1025)
+        self.assertEqual(buffer.batch(1)["deltas"][0]["text"], "scheme://" + "u" * 1025)
 
     def test_reported_split_of_a_worktree_link(self):
         path = PureWindowsPath(r"C:\Users\someone\.polylogue-runner\worktrees\arun_0123")

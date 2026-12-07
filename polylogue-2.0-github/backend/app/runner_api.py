@@ -198,12 +198,78 @@ async def revoke(ident: str, request: Request, user=Depends(current_user)):
 
 
 ROOM = "/sessions/{rid}/agent-runs"
+ROOM_AGENTS = "/sessions/{rid}/runner-agents"
 
 
 def room_access(db, rid, user):
     room = db.get("wb_rooms", rid)
     require_can(user, "agent_run.view", room=room)
     return room
+
+
+def owned_agent(db, rid, aid, user):
+    agent = db.get(s.AGENTS, aid)
+    if not agent or agent["session_id"] != rid or agent["owner_id"] != user["id"]:
+        raise ApiError(404, "not_found", "Unknown Runner Agent in room")
+    return agent
+
+
+def agents_notice(db, room, instant):
+    return [(room["id"], dict(type="runner_agents", runner_agents=s.room_agents(db, room, instant)))]
+
+
+@runner_router.get(ROOM_AGENTS)
+async def list_agents(rid: str, request: Request, user=Depends(current_user)):
+    db = request.app.state.db
+    with db.transaction():
+        return s.room_agents(db, room_access(db, rid, user), now())
+
+
+def save_agent(request, rid, data, user, aid=None):
+    db, instant = request.app.state.db, now()
+    with db.transaction():
+        room = room_access(db, rid, user)
+        agent = (owned_agent(db, rid, aid, user) if aid is not None else
+                 dict(id=new_id("ragent"), session_id=rid, owner_id=user["id"], created_at=instant.isoformat()))
+        runner = db.get(s.RUNNERS, data.runner_id)
+        require_can(user, "agent_run.create", room=room, runner=runner)
+        if not any(w["id"] == data.workspace_id for w in runner["workspaces"]):
+            raise ApiError(400, "workspace_unknown", "Unknown workspace")
+        if not any(d["name"] == data.driver for d in runner["drivers"]):
+            raise ApiError(400, "driver_unavailable", "Driver unavailable")
+        siblings = [a for a in db.room_records(s.AGENTS, rid) if a["owner_id"] == user["id"]]
+        if any(a["name"] == data.name and a["id"] != aid for a in siblings):
+            raise ApiError(409, "duplicate", "A Runner Agent already has this name")
+        if aid is None and len(siblings) >= 8:
+            raise ApiError(400, "agent_limit", "Eight Runner Agents per member in a room")
+        agent.update(data.model_dump(), updated_at=instant.isoformat())
+        db.put(s.AGENTS, agent["id"], agent)
+        answer = s.agent_view(db, agent, instant)
+        notices = agents_notice(db, room, instant)
+    publish(request, notices)
+    return answer
+
+
+@runner_router.post(ROOM_AGENTS, status_code=201)
+async def create_agent(rid: str, data: m.RunnerAgent, request: Request, user=Depends(current_user)):
+    return save_agent(request, rid, data, user)
+
+
+@runner_router.put(ROOM_AGENTS + "/{aid}")
+async def update_agent(rid: str, aid: str, data: m.RunnerAgent, request: Request, user=Depends(current_user)):
+    return save_agent(request, rid, data, user, aid)
+
+
+@runner_router.delete(ROOM_AGENTS + "/{aid}", status_code=204)
+async def delete_agent(rid: str, aid: str, request: Request, user=Depends(current_user)):
+    db = request.app.state.db
+    with db.transaction():
+        room = room_access(db, rid, user)
+        owned_agent(db, rid, aid, user)
+        db.delete(s.AGENTS, aid)
+        notices = agents_notice(db, room, now())
+    publish(request, notices)
+    return Response(status_code=204)
 
 
 def room_run(db, rid, ident):
@@ -215,6 +281,16 @@ def room_run(db, rid, ident):
 
 @runner_router.post(ROOM, status_code=201)
 async def create_run(rid: str, data: m.Create, request: Request, user=Depends(current_user)):
+    return enqueue_run(rid, data, request, user)
+
+
+@runner_router.post(ROOM_AGENTS + "/{aid}/runs", status_code=201)
+async def create_agent_run(rid: str, aid: str, data: m.RunnerAgentRun, request: Request,
+                           user=Depends(current_user)):
+    return enqueue_run(rid, data, request, user, aid)
+
+
+def enqueue_run(rid, data, request, user, aid=None):
     from .merge_verify import MergeBlocked, normalize_branch_ref
     from .workbench_api import require_active
     db, notices, instant = request.app.state.db, [], now()
@@ -225,6 +301,12 @@ async def create_run(rid: str, data: m.Create, request: Request, user=Depends(cu
             for run in runs:
                 if run["created_by"] == user["id"] and run["client_id"] == data.client_id:
                     return s.view(run)
+        agent = owned_agent(db, rid, aid, user) if aid is not None else None
+        if agent is not None:
+            data = m.Create(
+                **data.model_dump(),
+                **{key: agent[key] for key in ("runner_id", "workspace_id", "driver", "model")},
+            )
         runner = db.get(s.RUNNERS, data.runner_id)
         require_can(user, "agent_run.create", room=room, runner=runner)
         if not s.online(runner, instant):
@@ -250,7 +332,7 @@ async def create_run(rid: str, data: m.Create, request: Request, user=Depends(cu
             raise ApiError(409, "too_many_runs", "Room already has three active runs")
         spec = dict(driver=data.driver, model=data.model, prompt=data.prompt, base_ref=branch,
                     policy=dict(mode=data.mode, timeout_s=data.timeout_s), client_id=data.client_id)
-        run = s.queued(db, room, user, runner, workspace, spec, instant, notices, previous)
+        run = s.queued(db, room, user, runner, workspace, spec, instant, notices, previous, agent=agent)
         audit(db, user, "agent_run.create", "agent_run", run["id"])
     publish(request, notices)
     request.app.state.runner_hub.wake(data.runner_id)

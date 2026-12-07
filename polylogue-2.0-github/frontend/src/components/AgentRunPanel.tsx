@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { runnerApi, type AgentRun, type AgentRunEvent, type Runner, type RunnerEvent, type Session } from '../api'
+import { runInProgress, runStatus as labels, unpublishedReason } from './RunCard'
 
 type Subscribe = (fn: (event: RunnerEvent) => void) => () => void
-const labels: Record<AgentRun['status'], string> = {
-  queued: '排队中', claimed: '已领取', running: '运行中', succeeded: '已完成', failed: '失败', cancelled: '已取消',
-}
 function Timeline({ run, version, subscribe }: { run: AgentRun; version: number; subscribe: Subscribe }) {
   const rows = useRef(new Map<number, AgentRunEvent>())
   const cursor = useRef(0)
@@ -67,8 +65,9 @@ function Timeline({ run, version, subscribe }: { run: AgentRun; version: number;
   </div>
 }
 
-export function AgentRunPanel({ room, userId, runs, version, subscribe }: {
+export function AgentRunPanel({ room, userId, runs, version, subscribe, focusRun }: {
   room: Session; userId: string; runs: AgentRun[]; version: number; subscribe: Subscribe
+  focusRun?: { id: string } | null
 }) {
   const [devices, setDevices] = useState<Runner[]>([])
   const [saved, setSaved] = useState<AgentRun[]>([])
@@ -89,6 +88,9 @@ export function AgentRunPanel({ room, userId, runs, version, subscribe }: {
     }).catch(e => { if (valid) setError(e.message) })
     return () => { valid = false }
   }, [room.id, version])
+  useEffect(() => {
+    if (focusRun) setSelected(focusRun.id)
+  }, [focusRun])
   const all = useMemo(() => {
     const map = new Map(saved.map(r => [r.id, r]))
     runs.forEach(r => { if (r.last_seq >= (map.get(r.id)?.last_seq ?? 0)) map.set(r.id, r) })
@@ -150,7 +152,7 @@ export function AgentRunPanel({ room, userId, runs, version, subscribe }: {
         : <optgroup key={group[0].task_id} label={'任务 ' + group[0].work_branch.split('/').pop() + '（' + group.length + ' 次运行）'}>
           {group.map(r => <option key={r.id} value={r.id}>{labels[r.status]} · {r.prompt.slice(0,42)}</option>)}</optgroup>)}</select></label>}
     {chosen && <><b>{labels[chosen.status]} · {chosen.runner_name}</b><p>{chosen.prompt}</p>
-      {['queued','claimed','running'].includes(chosen.status) && [room.owner_id, chosen.created_by].includes(userId) &&
+      {runInProgress(chosen) && [room.owner_id, chosen.created_by].includes(userId) &&
         <button className="btn sm" disabled={Boolean(chosen.cancel_requested_at)} onClick={() => runnerApi.cancel(room.id, chosen.id).then(remember).catch(e => setError(e.message))}>
           {chosen.cancel_requested_at ? '正在取消' : '取消运行'}</button>}
       <Timeline key={chosen.id} run={chosen} subscribe={subscribe} version={version} />
@@ -166,8 +168,8 @@ export function AgentRunPanel({ room, userId, runs, version, subscribe }: {
             .then(() => setCopied(chosen.id), () => setError('复制失败，请手动选择命令复制'))}>{copied === chosen.id ? '已复制' : '复制拉取命令'}</button>
             {chosen.handoff.compare_url && <a className="btn sm" href={chosen.handoff.compare_url} target="_blank" rel="noreferrer">在 GitHub 上开 PR</a>}
             <button type="button" className="btn btn-primary sm" onClick={() => setContinued(chosen.id)}>接手</button></div></div>
-          : <small>{chosen.result.remote ? '未推送到远端 ' + chosen.result.remote + '，提交保留在发起人电脑的任务分支上。'
-            : '工作区没有远端或 Runner 版本较旧，结果只在发起人电脑的任务分支上，其他成员无法接手。'}</small>}</div>}
+          : null}</div>}
+      {!chosen.handoff && !runInProgress(chosen) && <small>{unpublishedReason(chosen)}</small>}
     </>}
   </section>
 }
