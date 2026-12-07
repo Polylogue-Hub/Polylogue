@@ -18,9 +18,13 @@ class WorkspaceError(RuntimeError):
         self.code = code
 
 
-def git(cwd, *args, check=True, output=None):
+def git(cwd, *args, check=True, output=None, network=False):
     cmd = [executable("git"), "-c", "core.hooksPath=" + os.devnull, "-c", "commit.gpgsign=false", *args]
-    return subprocess.run(cmd, cwd=cwd, env=dict(environment(), GIT_TERMINAL_PROMPT="0"),
+    env = dict(environment(), GIT_TERMINAL_PROMPT="0")
+    if network:
+        # Without usable credentials the command must fail at once, not open a window or wait.
+        env["GCM_INTERACTIVE"] = "Never"
+    return subprocess.run(cmd, cwd=cwd, env=env,
                           stdin=subprocess.DEVNULL, stdout=output or subprocess.PIPE, stderr=subprocess.PIPE,
                           encoding="utf8", errors="replace", timeout=120, check=check)
 
@@ -44,12 +48,23 @@ def origin(path):
     return dict(name="origin", id=remote_id(url.stdout.strip(), repo))
 
 
+def remote_error(repo, remote, output):
+    """Git's own explanation, without the remote address or anything that signs in to it."""
+    text = output.strip()
+    url = git(repo, "remote", "get-url", remote, check=False).stdout.strip()
+    for spelling in {url, url.replace("\\", "/"), url.replace("/", "\\")} - {""}:
+        text = re.sub(re.escape(spelling), remote, text, flags=re.IGNORECASE)
+    text = re.sub(r"(?<=://)[^/\s@]+@", "", text)
+    return text[-1500:]
+
+
 @dataclass(frozen=True)
 class Tree:
     repo: Path
     path: Path
     branch: str
     base_sha: str
+    remote: str | None = None
 
 
 class Workspaces:
@@ -107,23 +122,48 @@ class Workspaces:
         branch = "polylogue/arun/" + spec["id"][-8:]
         if spec["work_branch"] != branch:
             raise WorkspaceError("workspace_invalid", "Unexpected task branch")
+        publish = spec.get("publish")
+        remote = publish["remote"] if publish else None
+        resume = bool(publish and publish.get("continue"))
+        if remote is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", remote):
+            raise WorkspaceError("workspace_invalid", "Unexpected remote name")
         base = spec["base_ref"]
-        if not re.fullmatch(r"[A-Za-z0-9._/-]{1,160}", base) or git(repo, "check-ref-format", "refs/heads/"+base, check=False).returncode:
+        valid = re.fullmatch(r"[A-Za-z0-9._/-]{1,160}", base) and not git(
+            repo, "check-ref-format", "refs/heads/"+base, check=False).returncode
+        if not valid and not resume:
             raise WorkspaceError("base_ref_not_found", "Invalid base branch")
-        for prefix in ("refs/heads/", "refs/remotes/origin/"):
-            found = git(repo, "rev-parse", "--verify", prefix + base + "^{commit}", check=False)
-            if not found.returncode:
-                break
+        local = git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch+"^{commit}", check=False).stdout.strip()
+        if not publish:
+            for prefix in ("refs/heads/", "refs/remotes/origin/"):
+                found = git(repo, "rev-parse", "--verify", prefix + base + "^{commit}", check=False)
+                if not found.returncode:
+                    break
+            else:
+                raise WorkspaceError("base_ref_not_found", "No local base ref; fetch the base before running")
+            sha = found.stdout.strip()
         else:
-            raise WorkspaceError("base_ref_not_found", "No local base ref; fetch the base before running")
-        sha = found.stdout.strip()
-        if not git(repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch, check=False).returncode:
+            # The shared remote is the authority: start from what it holds now, not from local refs.
+            source = branch if resume else base
+            tracking = f"refs/remotes/{remote}/{source}"
+            fetched = git(repo, "fetch", "--no-tags", remote, f"+refs/heads/{source}:{tracking}", check=False, network=True)
+            if fetched.returncode:
+                raise WorkspaceError("remote_unavailable", f"Cannot fetch {source} from {remote}: "
+                                     + remote_error(repo, remote, fetched.stderr))
+            sha = git(repo, "rev-parse", "--verify", tracking + "^{commit}").stdout.strip()
+        if local and not resume:
             raise WorkspaceError("branch_exists", "Task branch already exists")
+        if local and local != sha and git(repo, "merge-base", "--is-ancestor", local, sha, check=False).returncode:
+            raise WorkspaceError("branch_exists", "Task branch has local commits that are not on the remote")
         if not self.root.is_dir():
             ensure_runner_directory(self.config.home)
             ensure_runner_directory(self.root)
-        git(repo, "worktree", "add", "-b", branch, str(dest), sha)
-        return Tree(repo, dest, branch, sha)
+        # -B moves an existing branch; the checks above allow that only when nothing would be lost.
+        added = git(repo, "worktree", "add", "-B" if resume else "-b", branch, str(dest), sha, check=False)
+        if added.returncode:
+            if resume and local:
+                raise WorkspaceError("branch_exists", "Task branch is checked out in the workspace")
+            raise subprocess.CalledProcessError(added.returncode, added.args, added.stdout, added.stderr)
+        return Tree(repo, dest, branch, sha, remote)
 
     def discard(self, tree):
         git(tree.repo, "worktree", "remove", "--force", str(tree.path))
