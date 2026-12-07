@@ -1,8 +1,10 @@
 import { AgentRunPanel } from '../components/AgentRunPanel'
+import { RunnerAgents } from '../components/RunnerAgents'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
   DEFAULT_POLICY,
+  runnerApi,
   USE_MOCK,
   ws,
   type Agent,
@@ -49,6 +51,12 @@ export function WorkbenchPage() {
 
 function Workbench({ id }: { id: string }) {
   const b = useBench(id)
+  const { apply } = b
+  const refreshRunnerAgents = useCallback(async () => {
+    const runner_agents = await runnerApi.agents(id)
+    apply({ type: 'runner_agents', runner_agents })
+    return runner_agents
+  }, [id, apply])
   const { user, subscribeUserEvents } = useSession()
   const { agents: myAgents, refreshAgents } = useWorkspace()
   const outbox = useOutbox(id, user?.id ?? '')
@@ -553,8 +561,12 @@ function Workbench({ id }: { id: string }) {
             </div>
 
             <div className="wb-right-body">
-              {tab === 'runs' && <AgentRunPanel key={s.id} room={s} userId={myId} runs={b.agentRuns}
-                subscribe={b.subscribeRuns} version={b.snapshotVersion} />}
+              {tab === 'runs' && <div className="dpane-col">
+                <RunnerAgents key={s.id} roomId={s.id} userId={myId} refresh={refreshRunnerAgents}
+                  agents={b.runnerAgents.filter(a => s.members.some(m => m.user_id === a.owner_id))} />
+                <AgentRunPanel key={s.id} room={s} userId={myId} runs={b.agentRuns}
+                  version={b.snapshotVersion} subscribe={b.subscribeRuns} />
+              </div>}
               {tab === 'worktree' && (
                 <WorktreePanel
                   session={s}
