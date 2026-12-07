@@ -1,9 +1,66 @@
 # Runner 开发交接说明
 
 > 写给：接手实现工作的 Fable（替代 GPT Astra 6.2）
-> 写于：2026-12-06；第三轮验收后更新
+> 写于：2026-12-06；第三轮验收后更新；2026-12-07 阶段 2 实现完成后更新（新增第 0 节，改了第 2、6、8 节）
 
 先读 [phase1-plan.md](phase1-plan.md)，它是第一阶段的方案、协议契约和验收标准。本文只补充方案里没有的东西：分工、当前进度、待修问题、这台电脑上实测出来的环境事实。
+
+## 0. 当前状态（2026-12-07，阶段 2 实现完成，待验收）
+
+第一阶段已结束：`feat/runner-phase1` @ `e8c7d9b` 已推送并开 PR（见 [handoff-astra-phase2.md](handoff-astra-phase2.md) 第 2、3 节）。下面第 3、4 节是第一阶段的记录，保留备查。
+
+阶段 2（[phase2-plan.md](phase2-plan.md)）在 `feat/runner-phase2` 上实现完毕，未推送。负责人把原定交给 GPT Astra 6.2 的实现工作改交给了一个 Fable 会话，规则仍按 `handoff-astra-phase2.md` 第 6 节。
+
+| 任务 | 提交 |
+| --- | --- |
+| 方案、路线图、交接文档入库 | `0e5cade` |
+| T1 远端标识规范化 | `99a4617` |
+| T2 协议增量与 `features` 协商 | `1f4e7fe` |
+| T3 准备阶段拉取基准与接手 | `1c8059c` |
+| T4 交接文档 | `757d21b` |
+| T5 推送、重试、核对、`doctor` | `cb1a127` |
+| T6 服务端 `continue_from` 与交接信息 | `4855ead` |
+| T7 端到端测试 | `a5dcfb7` |
+| T8 前端 | `b4b9d36` |
+| T9 文档 | 引入本节的提交 |
+
+测试基准（T9 提交时，Git Bash 与 PowerShell 两种环境一致）：后端 85 项、Runner 65 项（另有 1 项仅在 POSIX 上运行，本机跳过）、节点 3 项通过；前端 `typecheck` 与 `build` 通过。
+
+方案第 10 节的验收项与对应的自动化测试：
+
+| 项 | 覆盖 |
+| --- | --- |
+| B1 | 上面的四套测试。第一阶段的测试没有删减，断言没有改动 |
+| B2–B6 | `backend/tests/test_runner_handoff.py::test_a_runs_b_continues_a_continues_again` |
+| B7 | 同文件的 `test_push_does_not_overwrite_a_remote_branch_that_moved_on` 和 `test_continuing_refuses_to_discard_unpushed_local_commits` |
+| B8 | `backend/tests/test_runner_publish.py` 的 `test_runs_that_cannot_be_continued`、`test_run_from_another_room_cannot_be_continued`、`test_workspace_must_be_a_clone_of_the_same_repository` |
+| B9 | 服务端：`test_runner_publish.py` 的 `test_phase1_hello_is_accepted_and_the_feature_is_offered`、`test_phase1_runner_and_read_only_runs_get_no_publish_instructions`。Runner：`runner/tests/test_supervisor.py` 的 `test_server_without_features_gets_the_phase1_hello_only`、`test_without_the_negotiated_feature_the_run_ends_as_in_phase_one` |
+| B10 | `runner/tests/test_publish.py`（推送参数、联网命令的环境变量、错误信息清洗）、`runner/tests/test_handoff.py::test_document_is_cleaned_and_keeps_the_table_intact`。其中「不会等待交互输入」只核对了环境变量，没有对着真实的凭据助手验证 |
+| B11 | 未做，按方案由审查方用 `testbed/`、两个 Runner 和真实 Codex 实测 |
+| B12 | `git diff --stat e8c7d9b..HEAD` 里没有 `merge_verify.py`、`workbench_api.py`、`workbench_state.py`、`links.py`、`private_verify.py`、`node/` 和各个 Dockerfile |
+
+没有验证的部分：
+
+- 向网络远端（GitHub、SSH、HTTPS 凭据助手）拉取和推送。全部测试用的是本地路径的远端。
+- 网络故障时的重试判定。只复现了「本地远端不存在」这一种失败。
+- `compare_url` 在 GitHub 上能否打开。没有向 GitHub 发过请求。
+- 前端只在 `VITE_MOCK=1` 下用无头 Chrome 操作过，没有连真实后端；复制按钮和「未推送」的提示没有在浏览器里点过。
+- `doctor` 的新输出只测了背后的函数，没有经命令行入口跑过。
+
+与方案不一致或方案没写明、由实现方定下的地方（各提交说明里有原文）：
+
+| 位置 | 内容 |
+| --- | --- |
+| T4（偏离第一阶段行为） | 第一阶段的 `prepare` 要求任务分支名等于本次运行 id 的后 8 位。接手的运行 id 是新的、分支是旧的，所以改为：新任务仍须一致，接手只要求是 `polylogue/arun/<8 位十六进制>` |
+| T6（偏离 4.7） | 运行对象的 `handoff` 字段始终存在，未推送时为 `null`，而不是只在已推送时附带 |
+| T6 | 4.3 要求接手的运行 `mode` 为 `workspace_write` 但没给错误码，实现为 `400 continue_unavailable` |
+| T6 | 可以接手任务链上任意一次已推送的运行，不限于最新一次。Runner 总是从远端分支的最新提交开始 |
+| T3 | 远端名不是普通标识符时报 `workspace_invalid`；接手时任务分支正被成员自己的检出占用，报 `branch_exists` |
+| T4 | 服务端下发的交接目录必须正好是 `handoff/<任务分支最后一段>`，否则报 `workspace_invalid` |
+| T5 | 「网络类失败」按 git 的英文错误信息匹配一组模式判定，不在列表里的一律视为不可重试。联网命令因此设置了 `LC_ALL=C` |
+| T2 | 旧版 Runner 上报的结果入库后也带 `pushed: false`、`remote: null`、`handoff_path: null` |
+
+测试时遇到的环境问题：后端测试偶尔有 1 项失败，都是 `tests/test_workbench.py` 里的既有测试在清理临时目录时报 `PermissionError: [WinError 32]`（文件被另一个进程占用），与 Runner 无关，重跑即过。出现时先看失败的是不是这一类。
 
 ## 1. 分工
 
@@ -25,8 +82,8 @@
 | 项 | 位置 |
 | --- | --- |
 | 工作仓库（你接手的） | `C:\Users\17496\Documents\Codex\2026-12-06\new-chat-2\Polylogue`，代码在 `polylogue-2.0-github/` |
-| 分支 | `feat/runner-phase1`。`da922ca` 之后是流式增量的修复，本文件随它入库 |
-| 远端 | `origin` = `Polylogue-Hub/Polylogue`。本分支的提交尚未推送，推送前先问项目负责人 |
+| 分支 | `feat/runner-phase2`，从 `feat/runner-phase1` @ `e8c7d9b` 切出，未推送。各提交见第 0 节 |
+| 远端 | `origin` = `Polylogue-Hub/Polylogue`。`feat/runner-phase1` 已推送；`feat/runner-phase2` 尚未推送，推送和开 PR 由项目负责人做 |
 | 上一任的临时文件 | 同级的 `..\work\`，含它的测试日志，可以不管 |
 | 审查方的目录 | `C:\Users\17496\polylogue-src\review\`，只读参考，不要在里面改东西 |
 | 审查证据 | `review\a8\data\`：`run1`–`run4.json`（第一轮）、`fix1.json`、`fix2.json`、`patch-plain.jsonl`（第二轮）、`r3.json`（第三轮） |
@@ -42,7 +99,7 @@
 | --- | --- |
 | A1–A7、A10 | 通过 |
 | A8 真实 Codex | README 提交已验证通过；真实 `fileChange` 事件在本机无法取得（见 5.3），待换设备补录 |
-| A9 路径与令牌脱敏 | 持久事件通过；流式增量的泄漏已修复（见 4.1），待审查方复验 |
+| A9 路径与令牌脱敏 | 持久事件通过；流式增量的泄漏已在 `e8c7d9b` 修复（见 4.1），其后交叉验证通过（见 `handoff-astra-phase2.md` 第 2 节） |
 
 已确认修好的问题：
 
@@ -138,7 +195,7 @@ cd frontend; npm ci; npm run typecheck; npm run build
 
 本机全局 Python 没有装 pytest 和后端依赖。后端测试用审查方已装好依赖的解释器：`C:\Users\17496\polylogue-src\review\venv\Scripts\python.exe -m pytest -q`。
 
-`da922ca` 的基准（Git Bash 与 PowerShell 两种环境一致）：后端 69 项、Runner 17 项、节点 3 项通过，前端类型检查与构建通过。流式增量修复之后 Runner 是 23 项，其余不变。
+`da922ca` 的基准（Git Bash 与 PowerShell 两种环境一致）：后端 69 项、Runner 17 项、节点 3 项通过，前端类型检查与构建通过。流式增量修复之后 Runner 是 23 项，其余不变。阶段 2 完成后的基准见第 0 节。
 
 上一任在自己的沙箱里有 10 项后端测试失败（`test_merge_verify_wp3`、`test_intent_wp4`、`test_reviews_wp6`，都是 `git clone --mirror` 本地路径失败）。那是它的沙箱环境问题，在这台电脑的正常终端里全部通过，不是代码缺陷。
 
@@ -156,6 +213,6 @@ cd frontend; npm ci; npm run typecheck; npm run build
 
 ## 8. 之后的阶段
 
-第一阶段通过后依次是：② Git 权威仓库与分支管理 → ③ 多 Agent 协作机制 → ④ 多节点执行与通信 → ⑤ 集成测试与稳定性验证。每个阶段开始前审查方会在 `docs/runner/` 下给出对应的方案文档，不要提前实现后续阶段的内容。方案第 15 节列了第一阶段为后面预留的接口。
+以 [roadmap.md](roadmap.md) 为准，它取代了原先「五阶段」里阶段 2–5 的范围。本文和 `phase1-plan.md` 里关于多节点、合并队列等后续阶段的描述已经作废。
 
-阶段 2 开始前有一个已知的前置问题：`backend/Dockerfile` 没装 git 和 docker，推荐的 Docker 部署下合并验证跑不起来。
+阶段 2 的测试仓库在仓库根目录的 `testbed/`（不入库），用法见 `phase2-plan.md` 第 8 节。
