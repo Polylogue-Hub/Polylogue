@@ -72,6 +72,19 @@ Runner 关闭了 git 的交互式登录提示：没有可用凭据时命令直�
 | `branch_exists` | 新任务：本机已有同名任务分支。接手：任务分支正被工作区自己的检出占用 |
 | `workspace_invalid` | 工作树里的 `handoff` 目录不是普通目录（是链接、目录联接或文件），交接文档不写 |
 
+## 选择 Runner 配置目录
+
+默认目录为 ~/.polylogue-runner。需要一套独立配置时，将环境变量 POLYLOGUE_RUNNER_HOME 设为另一个目录，再运行 login、workspace add 和 run。显式传给 Config(home=...) 的目录优先。doctor 第一行显示所用目录。Runner 启动 Agent 子进程前会移除 POLYLOGUE_ 环境变量。
+
+## 在工作台使用 Runner Agent
+
+1. 各成员登录自己的 Runner，登记共享仓库的本地克隆并启动 Runner。
+2. 在工作台右侧「运行」中新建 Runner Agent，填写名称、分工说明，选择设备、工作区与 Driver。模型留空时使用 Driver 的默认值。房间成员可以看到彼此的分工，每人只能启动自己的 Runner Agent。
+3. 规划方在对话框用 @ 选择自己的规划 Agent 并发送任务。分支推送后，执行方从运行卡片点「接着做」，用绑定同一仓库的执行 Agent 接手。检测方接着做代码检查和验证，返工时可以从检测结果继续。
+4. 每一步由成员手动发起。成功推送的运行显示交接文档和拉取命令。GitHub 仓库还显示创建 PR 的入口，由成员在 GitHub 上确认。
+
+通过 Runner Agent 发起的运行拥有工作区写权限。规划和检测的写入约定来自分工说明，可以通过任务分支上的文件改动核对。分工说明会被写进交接文档并随任务分支推送，请填写可以与仓库成员共享的内容。
+
 ## 本机验证
 
 ```powershell

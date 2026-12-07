@@ -5,7 +5,58 @@
 
 先读 [phase1-plan.md](phase1-plan.md)，它是第一阶段的方案、协议契约和验收标准。本文只补充方案里没有的东西：分工、当前进度、待修问题、这台电脑上实测出来的环境事实。
 
-## 0. 当前状态（2026-12-07，阶段 2 实现完成，待验收）
+## 0. 当前状态（2026-12-07，阶段 3 实现与验收）
+
+阶段 3 实施见 [phase3-plan.md](phase3-plan.md) 和 [handoff-astra-phase3.md](handoff-astra-phase3.md)。基线为 feat/runner-phase2 的 a35ebed。阶段 3 采用 feat/runner-phase3，提交由项目负责人在本机完成。
+
+| 任务 | 提交内容 |
+| --- | --- |
+| 文档 | 归档方案、交接说明、会话交接和路线图更新 |
+| T1 | 配置目录环境变量、doctor 回显、目录清洗 |
+| T2 | Git Bash 路径及流式 URL 凭据清洗 |
+| T3 | Runner Agent 管理、成员视图及房间清理 |
+| T4 | Runner Agent 发起运行、分工快照和下发 |
+| T5 | 真实 Git 和 mock Driver 的四次交接测试 |
+| T6 | Runner Agent HTTP、模拟接口和快照数据 |
+| T7 | 工作台 Runner Agent 管理 |
+| T8 | 对话运行卡片、@ 发起及接手 |
+| T9 | Runner 用法、更新日志及本交接记录 |
+
+可在安装后一并用 git log --reverse --oneline a35ebed..feat/runner-phase3 查看各任务的提交号。
+
+### 0.1 阶段 3 的验证
+
+- 本地 Git 预检在负责人普通 PowerShell 中通过，镜像 main 为 af36d86。基线 tests/test_runner_handoff.py 共 5 项通过。
+- 普通 PowerShell 对阶段 3 副本运行完整回归，后端 98 项与 31 个子测试通过，Runner 执行 76 项并跳过 1 项。节点 3 项、前端 typecheck 和 build 在 PowerShell 下通过。
+- 在副本另运行 Runner 定向测试 tests.test_config、tests.test_protocol 和 tests.test_mock 共 18 项，以及后端 tests/test_runner_service.py 共 5 项。模拟 API 的增改删、重复请求、快照、运行更新和接手已用 Node 验证。
+- Git Bash 在沙箱内启动时报 0xC0000022，仍需常规终端结果。Mock 浏览器已验证新建、编辑、用 @ 发起规划、同任务接手并显示 01.md 与 02.md。删除的模拟 API 已验证，浏览器确认框后的结果未能读取。两名真实成员及真实 Codex 验收仍待进行。
+
+| 标准 | 覆盖 |
+| --- | --- |
+| C1 | 普通 PowerShell 的完整后端与 Runner 回归、节点测试及前端构建 |
+| C2、C3 | test_runner_agents.py 中的管理、成员权限、Runner 归属与续跑用例 |
+| C4 | test_plan_implement_review_and_rework_on_one_task_branch |
+| C5、C7 | test_dispatch_keeps_exact_prompt_and_original_role_after_edit_and_delete、test_direct_prompt_and_cross_interface_idempotency |
+| C6 | 对比 a35ebed 的设备协议模型、FEATURES 与协议夹具；旧 Runner 的联机实测由验收方执行 |
+| C8 | 由验收方用两个成员的浏览器会话完成 |
+| C9 | test_external_home_is_cleaned_after_worktree_and_user_home、test_secret_cut_at_every_position_never_reaches_a_delta、test_streaming_url_redaction_is_bounded |
+| C10 | 由验收方使用 GitHub 测试仓库和两个真实 Runner 完成 |
+| C11 | 对比 a35ebed 检查保留文件 |
+
+### 0.2 方案第 10 节自查
+
+1. 房间成员只能在有权使用的本人 Runner 上新建、编辑或发起。接手只复用任务分支，下一次执行的设备仍从当前成员的 Runner Agent 读取。
+2. 运行排队时固定 Agent 名称、说明及设备、工作区标识。后续编辑或删除 Agent 不改历史运行。吊销设备会使其活动运行失败。移出房间后成员从 Agent 列表消失，既有运行仍可见，Runner 不会领取移出成员仍在排队的运行。
+3. 名称支持最多 16 个非空白且不含 @ 的字符。交接提示词允许 Markdown 和多行分工，按原文保存并对路径、令牌和 URL 凭据清洗。名称和分工文字不写进交接表格。对话卡片按文本显示，不把它们当 HTML。
+4. 前端提交期间锁住重入，按住 Enter 的重复事件被拦截。相同请求失败重试复用 client_id。成功时清空本次输入并退出 Runner 模式。
+5. 房间快照带最近 20 次运行，在线收到的后续运行继续出现在对话中。重新连接后仍可从运行面板的记录接手较早的运行。
+6. 流式清洗暂留末尾的冒号、冒号加斜杠，或带至多 1024 字符的 URL 候选。@ 到达时再决定清洗，越限候选正常发出。清洗和缓存使用同一上限。
+7. 配置目录位于主目录外时，清洗规则覆盖其路径，工作树和主目录的既有替换优先。事件、结果与交接文档共用清洗。
+8. 去重按房间、成员与 client_id 生效。面板先发起、对话用相同 client_id 重试时返回同一次运行。Agent 后来被删除也可以重试取得旧运行。
+
+已按方案 6.2 将路径拼写集合断言从四种更新为五种，并增加切分回归覆盖。
+
+### 0.3 阶段 2 实施记录
 
 第一阶段已结束：`feat/runner-phase1` @ `e8c7d9b` 已推送并开 PR（见 [handoff-astra-phase2.md](handoff-astra-phase2.md) 第 2、3 节）。下面第 3、4 节是第一阶段的记录，保留备查。
 
@@ -62,7 +113,7 @@
 
 测试时遇到的环境问题：后端测试偶尔有 1 项失败，都是 `tests/test_workbench.py` 里的既有测试在清理临时目录时报 `PermissionError: [WinError 32]`（文件被另一个进程占用），与 Runner 无关，重跑即过。出现时先看失败的是不是这一类。
 
-### 0.1 验收后的修复（2026-12-07）
+#### 阶段 2 验收后的修复（2026-12-07）
 
 审查方的验收结果在 `review-phase2.md`：B1–B12 通过（B10 部分通过），8 条偏离可以接受，四个问题需要修。四个问题在同一个提交里修完（T9 之后的那个提交），修完后测试基准是后端 88 项、Runner 69 项（另有 1 项仅 POSIX）、节点 3 项。
 
