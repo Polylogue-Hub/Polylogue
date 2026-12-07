@@ -1919,6 +1919,8 @@ async def delete_session(rid: str, request: Request, confirm: bool = False, data
             for entry in state.rows(collection, rid):
                 state.db.delete(collection, entry["id"])
         state.db.delete("wb_rooms", rid)
+        from .runner_service import purge_room_agent_runs
+        purge_room_agent_runs(state.db, rid)
         purge_room_links(state.db, rid)
         for item in state.db.list("wb_memory"):
             if item["room_id"] == rid:

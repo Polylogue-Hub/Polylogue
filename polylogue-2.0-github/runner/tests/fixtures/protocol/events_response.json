@@ -1,0 +1,5 @@
+{
+  "acked_client_seq": 4,
+  "cancel_requested": false,
+  "lease_ttl_s": 60
+}

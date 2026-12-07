@@ -1,3 +1,4 @@
+import { RunnerSettings } from '../components/RunnerSettings'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, ApiError, type AuthSession } from '../api'
@@ -152,6 +153,7 @@ export function SettingsPage() {
 
         <div className="col gap4">
           <PwaInstallGuide />
+          <RunnerSettings key={user.id} />
 
           {pendingTransfer && pendingTransfer.to_user_id === user.id && (
             <Link to="/transfer-owner" className="card tight" style={{ borderColor: 'color-mix(in srgb, var(--warn) 55%, var(--border))' }}>

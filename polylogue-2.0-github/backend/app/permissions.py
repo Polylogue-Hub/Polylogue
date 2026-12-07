@@ -211,7 +211,30 @@ def _self_manage(user, role, ctx):
     return True
 
 
+def _runner_manage(user, role, ctx):
+    runner = ctx.get("runner") or {}
+    return runner.get("owner_id") == user["id"]
+
+
+def _run_view(user, role, ctx):
+    return user["id"] in (ctx.get("room") or {}).get("member_ids", ())
+
+
+def _run_create(user, role, ctx):
+    return (_run_view(user, role, ctx) and _runner_manage(user, role, ctx)
+            and not ctx["runner"].get("revoked_at"))
+
+
+def _run_cancel(user, role, ctx):
+    return _run_view(user, role, ctx) and user["id"] in {
+        ctx["room"].get("owner_id"), (ctx.get("agent_run") or {}).get("created_by")}
+
+
 PERMISSION_TABLE = {
+    "runner.manage": _runner_manage,
+    "agent_run.create": _run_create,
+    "agent_run.view": _run_view,
+    "agent_run.cancel": _run_cancel,
     # Invites
     "invite.list": _invite_list,
     "invite.create": _invite_create,

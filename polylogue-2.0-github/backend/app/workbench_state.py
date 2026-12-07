@@ -131,6 +131,7 @@ class Workbench:
         self.vault = Vault(self.data, settings.database == ":memory:")
         self.sockets = {}
         self.user_sockets = {}
+        self.snapshot_extras = []
         self.running = {}
         self.live_tasks = {}
         self.background = set()
@@ -343,7 +344,7 @@ class Workbench:
         rid = room["id"]
         groups = self.projections(room, uid)
         posts, tasks, files = groups
-        return dict(
+        result = dict(
             type="snapshot",
             session=self.session(room, uid, groups),
             posts=posts,
@@ -355,6 +356,10 @@ class Workbench:
             events=self.events(rid),
             memory=memory_view(self, rid, uid, owner_id=room["owner_id"]),
         )
+
+        for extra in self.snapshot_extras:
+            result.update(extra(room, uid))
+        return result
 
     def send(self, rid, event, permitted=None):
         room = self.db.get("wb_rooms", rid)

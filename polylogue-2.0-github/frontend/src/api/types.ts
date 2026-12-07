@@ -875,9 +875,92 @@ export interface ApprovalSyncedEvent {
   message: string
 }
 
+export interface Runner {
+  id: string
+  name: string
+  owner_id: string
+  online: boolean
+  revoked_at: string | null
+  drivers: { name: string; available: boolean; version: string | null }[]
+  /** remote 只有支持推送的 Runner 才上报；id 相同表示是同一个仓库的克隆。 */
+  workspaces: { id: string; name: string; default_branch: string; remote?: { name: string; id: string } | null }[]
+}
+
+export interface RunInput {
+  runner_id: string
+  workspace_id: string
+  driver: string
+  prompt: string
+  base_ref?: string
+  model?: string
+  mode?: 'read_only' | 'workspace_write'
+  timeout_s?: number
+  client_id?: string
+  /** 接着这次运行继续做：沿用它的任务分支。 */
+  continue_from?: string
+}
+
+export interface AgentRun {
+  id: string
+  session_id: string
+  runner_id: string
+  created_by: string
+  created_at: string
+  runner_name: string
+  workspace_name: string
+  prompt: string
+  driver: string
+  work_branch: string
+  base_ref?: string
+  /** 任务链第一次运行的 id；同一任务的运行共用一条分支。 */
+  task_id?: string
+  continue_from?: string | null
+  remote_id?: string | null
+  /** 分支已推送到远端后才有：交接文档路径、拉取命令（多行，每行一条）、开 PR 的链接（仅 GitHub）。 */
+  handoff?: { path: string | null; pull_command: string; compare_url: string | null } | null
+  status: 'queued' | 'claimed' | 'running' | 'succeeded' | 'cancelled' | 'failed'
+  last_seq: number
+  events_truncated: boolean
+  cancel_requested_at: string | null
+  error: { code: string; message: string } | null
+  result: { base_sha: string; head_sha: string; work_branch: string; commits: number; no_changes: boolean
+    files_changed: number; additions: number; deletions: number; diff_preview: string; final_message: string
+    pushed?: boolean; remote?: string | null; handoff_path?: string | null } | null
+}
+
+export interface AgentRunItem {
+  id: string
+  kind: string
+  status: string
+  title: string
+  text?: string | null
+  command?: string | null
+  output_tail?: string | null
+  exit_code?: number | null
+  files?: { path: string; change: string }[] | null
+}
+
+export interface AgentRunEvent {
+  seq: number
+  at: string
+  type: string
+  item?: AgentRunItem
+  message?: string
+  status?: AgentRun['status']
+  request?: { kind: string; decision: string }
+  usage?: { input_tokens: number; output_tokens: number }
+}
+
+export type RunnerEvent =
+  | { type: 'agent_run'; agent_run: AgentRun }
+  | { type: 'agent_run_event'; agent_run_id: string; event: AgentRunEvent }
+  | { type: 'agent_run_delta'; agent_run_id: string; item_id: string; channel: 'text' | 'output'; text: string }
+
 export type SessionEvent =
+  | RunnerEvent
   | {
       type: 'snapshot'
+      agent_runs?: AgentRun[]
       session: Session
       posts: Post[]
       tasks: Task[]

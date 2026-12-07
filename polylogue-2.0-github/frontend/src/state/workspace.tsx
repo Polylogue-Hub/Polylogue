@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 import {
   ws,
   type Agent,
+  type AgentRun,
+  type RunnerEvent,
   type ApprovalItem,
   type ConnStatus,
   type Post,
@@ -100,6 +102,8 @@ export function useWorkspace() {
 /* ---------------- 单个合作房间：事件归并 ---------------- */
 
 export interface Bench {
+  agentRuns: AgentRun[]
+  snapshotVersion: number
   session: Session | null
   posts: Post[]
   tasks: Task[]
@@ -110,7 +114,7 @@ export interface Bench {
   events: RoomEventItem[]
   memory: SessionMemory | null
 }
-const empty: Bench = { session: null, posts: [], tasks: [], files: [], branches: [], worktrees: [], approvals: [], events: [], memory: null }
+const empty: Bench = { agentRuns: [], snapshotVersion: 0, session: null, posts: [], tasks: [], files: [], branches: [], worktrees: [], approvals: [], events: [], memory: null }
 
 function upsert<T extends { id: string }>(list: T[], x: T): T[] {
   const i = list.findIndex((y) => y.id === x.id)
@@ -127,6 +131,8 @@ function reducer(s: Bench, e: SessionEvent | { type: 'reset' }): Bench {
       return {
         ...s,
         session: e.session,
+        agentRuns: e.agent_runs ?? [],
+        snapshotVersion: s.snapshotVersion + 1,
         posts: e.posts,
         tasks: e.tasks,
         files: e.files,
@@ -136,6 +142,7 @@ function reducer(s: Bench, e: SessionEvent | { type: 'reset' }): Bench {
         events: e.events ?? [],
         memory: e.memory ?? null,
       }
+    case 'agent_run': return { ...s, agentRuns: upsert(s.agentRuns, e.agent_run) }
     case 'session': return { ...s, session: e.session }
     case 'post': return { ...s, posts: upsert(s.posts, e.post) }
     case 'task': return { ...s, tasks: upsert(s.tasks, e.task) }
@@ -186,6 +193,7 @@ function reducer(s: Bench, e: SessionEvent | { type: 'reset' }): Bench {
     case 'review_stale':
     case 'reviews_updated':
       return s
+    default: return s
   }
 }
 
@@ -194,6 +202,11 @@ export function useBench(sessionId: string) {
   const { refreshSessions } = useWorkspace()
   const [bench, dispatch] = useReducer(reducer, empty)
   const [conn, setConn] = useState<{ status: ConnStatus; reason?: string }>({ status: 'connecting' })
+  const listeners = useRef(new Set<(event: RunnerEvent) => void>())
+  const subscribeRuns = useCallback((listener: (event: RunnerEvent) => void) => {
+    listeners.current.add(listener)
+    return () => { listeners.current.delete(listener) }
+  }, [])
   const refreshRef = useRef(refreshSessions)
   refreshRef.current = refreshSessions
 
@@ -211,6 +224,10 @@ export function useBench(sessionId: string) {
       },
       onEvent: (e) => {
         if (!active) return
+        if (e.type === 'agent_run_event' || e.type === 'agent_run_delta') {
+          listeners.current.forEach(listener => listener(e))
+          return
+        }
         if (e.type === 'error') toast(e.message)
         dispatch(e)
       },
@@ -219,5 +236,5 @@ export function useBench(sessionId: string) {
   }, [sessionId, toast])
 
   const apply = useCallback((e: SessionEvent) => dispatch(e), [])
-  return { ...bench, conn, apply }
+  return { ...bench, conn, apply, subscribeRuns }
 }

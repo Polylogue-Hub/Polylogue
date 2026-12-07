@@ -1,0 +1,29 @@
+{
+  "fencing_token": 1,
+  "last_client_seq": 4,
+  "status": "failed",
+  "result": {
+    "base_sha": "3333333333333333333333333333333333333333",
+    "head_sha": "4444444444444444444444444444444444444444",
+    "work_branch": "polylogue/arun/11111111",
+    "no_changes": false,
+    "commits": 2,
+    "files_changed": 2,
+    "additions": 1,
+    "deletions": 0,
+    "diff_preview": "+hello",
+    "final_message": "done",
+    "pushed": false,
+    "remote": "origin",
+    "handoff_path": "handoff/11111111/01.md"
+  },
+  "usage": {
+    "input_tokens": 10,
+    "cached_input_tokens": 0,
+    "output_tokens": 5
+  },
+  "error": {
+    "code": "push_failed",
+    "message": "remote rejected"
+  }
+}

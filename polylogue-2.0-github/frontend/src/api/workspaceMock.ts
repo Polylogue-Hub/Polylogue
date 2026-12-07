@@ -277,6 +277,9 @@ function emit(st: Store, e: SessionEvent) {
   const copy = clone(e)
   st.listeners.forEach((l) => setTimeout(() => l(copy), 0))
 }
+export function emitMockRunner(id: string, event: SessionEvent) {
+  emit(store(id), event)
+}
 function touch(st: Store, preview?: string) {
   st.session.updated_at = now()
   if (preview) st.session.last_preview = preview.replace(/[*#>\n`]/g, ' ').slice(0, 60)

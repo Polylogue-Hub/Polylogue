@@ -273,6 +273,8 @@ def bisect_batch(repo, db, batch, *, runner, max_rounds=None) -> list[str]:
 服务器只信任其中的**自描述**字段用于展示与打分；权限一律以服务器侧 Agent 记录与能力令牌为准。
 
 ### 4.3 租约协议
+
+Runner 第一阶段使用独立的 `wb_runners`、`wb_agent_runs` 和 `agent_run_events` 实现设备身份、租约、fencing token 和事件补拉。现有 `links` / `link_jobs` 继续服务于房间搭档联通。下述扩展是早期设计，Runner 的实现协议见 [第一阶段方案](runner/phase1-plan.md)。
 ```sql
 -- link_jobs 扩展字段（JSON records 中追加，兼容旧记录）
 lease_owner     TEXT,     -- node_id

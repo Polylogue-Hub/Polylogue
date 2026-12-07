@@ -1,0 +1,60 @@
+{
+  "fencing_token": 1,
+  "events": [
+    {
+      "client_seq": 1,
+      "type": "run.started",
+      "driver": "mock",
+      "driver_version": "1",
+      "model": null,
+      "base_sha": "3333333333333333333333333333333333333333",
+      "work_branch": "polylogue/arun/11111111"
+    },
+    {
+      "client_seq": 2,
+      "type": "item.started",
+      "item": {
+        "id": "item1",
+        "kind": "command",
+        "status": "in_progress",
+        "title": "echo hi",
+        "text": null,
+        "command": "echo hi",
+        "exit_code": null,
+        "output_tail": null,
+        "files": null
+      }
+    },
+    {
+      "client_seq": 3,
+      "type": "item.completed",
+      "item": {
+        "id": "item1",
+        "kind": "command",
+        "status": "completed",
+        "title": "echo hi",
+        "text": null,
+        "command": "echo hi",
+        "exit_code": 0,
+        "output_tail": "hi",
+        "files": null
+      }
+    },
+    {
+      "client_seq": 4,
+      "type": "usage",
+      "usage": {
+        "input_tokens": 10,
+        "cached_input_tokens": 0,
+        "output_tokens": 5
+      }
+    }
+  ],
+  "deltas": [
+    {
+      "item_id": "item1",
+      "channel": "output",
+      "text": "hi"
+    }
+  ]
+}

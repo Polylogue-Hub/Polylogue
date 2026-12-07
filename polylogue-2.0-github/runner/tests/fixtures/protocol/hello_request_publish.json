@@ -1,0 +1,39 @@
+{
+  "protocol": 1,
+  "runner_version": "0.1.0",
+  "device": {
+    "name": "Desktop",
+    "os": "windows-x86_64"
+  },
+  "drivers": [
+    {
+      "name": "mock",
+      "version": "1",
+      "available": true,
+      "capabilities": {
+        "interrupt": true,
+        "approvals": false,
+        "resume": false
+      }
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "ws_3f9a2c11b0d4",
+      "name": "Demo",
+      "default_branch": "main",
+      "remote": {
+        "name": "origin",
+        "id": "github.com/polylogue-hub/polylogue"
+      }
+    },
+    {
+      "id": "ws_0b1c2d3e4f50",
+      "name": "Scratch",
+      "default_branch": "main",
+      "remote": null
+    }
+  ],
+  "slots": 1,
+  "active_agent_run_ids": []
+}
