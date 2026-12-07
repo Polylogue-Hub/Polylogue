@@ -1,8 +1,12 @@
 import os
+import json
+from datetime import timedelta
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.db import now
 from app.main import create_app
+from test_workbench import WorkbenchTestCase
 
 
 def _make_client():
@@ -70,3 +74,34 @@ def test_mcp_server_auth_and_tools():
         )
         assert bad_mem.status_code == 200
         assert bad_mem.json()["result"]["isError"] is True
+
+
+
+class RoomMcpTests(WorkbenchTestCase):
+    def test_member_can_read_active_room_memory(self):
+        room, session = self.room([], guests=(self.alice,))
+        for text, extra in (
+            ("active", {}),
+            ("draft", {"confirmed": False}),
+            ("personal", {"scope": "user"}),
+            ("expired", {"expires_at": (now() - timedelta(seconds=5)).isoformat()}),
+        ):
+            item = self.ok("POST", room + "/memory", self.alice,
+                           json=dict(scope="session", kind="fact", content=text) | extra)
+            if text == "active":
+                active = item
+
+        def run(actor, name, **args):
+            return self.ok("POST", "/api/mcp", actor, json=dict(jsonrpc="2.0", id=1, method="tools/call",
+                           params=dict(name=name, arguments=args)))["result"]
+
+        visible = run(self.alice, "polylogue_list_rooms")
+        self.assertEqual([r["id"] for r in json.loads(visible["content"][0]["text"])], [session["id"]])
+        result = run(self.alice, "polylogue_room_memories", room_id=session["id"])
+        self.assertFalse(result.get("isError", False))
+        self.assertEqual(json.loads(result["content"][0]["text"]), [
+            dict(id=active["id"], kind="fact", content="active", version=1,
+                 author="Alice", updated_at=active["updated_at"])
+        ])
+        self.assertFalse(run(self.alice, "polylogue_list_reviews", room_id=session["id"]).get("isError", False))
+        self.assertTrue(run(self.outside, "polylogue_room_memories", room_id=session["id"])["isError"])
