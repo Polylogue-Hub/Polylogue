@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 from .config import ensure_runner_directory
 from .proc import environment, executable
@@ -24,6 +25,8 @@ def git(cwd, *args, check=True, output=None, network=False):
     if network:
         # Without usable credentials the command must fail at once, not open a window or wait.
         env["GCM_INTERACTIVE"] = "Never"
+        # Failures are classified by git's English messages.
+        env["LC_ALL"] = "C"
     return subprocess.run(cmd, cwd=cwd, env=env,
                           stdin=subprocess.DEVNULL, stdout=output or subprocess.PIPE, stderr=subprocess.PIPE,
                           encoding="utf8", errors="replace", timeout=120, check=check)
@@ -49,6 +52,13 @@ def origin(path):
 
 
 HANDOFF_ROOT = "handoff"
+PUSH_RETRY_DELAYS = (2, 5)
+# Only a failure to reach the remote is retried. A remote that answered "no" is final.
+_TRANSIENT = re.compile(r"could not resolve host|connection (timed out|refused|reset)|failed to connect|"
+                        r"network is unreachable|timed out|early eof|unexpected disconnect|rpc failed|"
+                        r"could not read from remote repository|unable to access", re.IGNORECASE)
+_REFUSED = re.compile(r"rejected|permission denied|denied|authentication failed|returned error: 40[134]|"
+                      r"terminal prompts disabled|not found|protected branch", re.IGNORECASE)
 
 
 def handoff_numbers(folder):
@@ -277,3 +287,45 @@ class Workspaces:
         if written:
             result["handoff_path"] = written
         return result
+
+    def publish(self, tree, head, pause=time.sleep):
+        """Push the task branch and confirm the remote holds `head`. Raises push_failed (plan 5.3)."""
+        ref = "refs/heads/" + tree.branch
+        for delay in (*PUSH_RETRY_DELAYS, None):
+            try:
+                # One ref, never forced, no tags: a remote branch that moved on must reject this.
+                pushed = git(tree.repo, "push", "--porcelain", tree.remote, f"{ref}:{ref}", check=False, network=True)
+            except subprocess.TimeoutExpired:
+                detail, transient = "Push timed out", True
+            else:
+                if not pushed.returncode:
+                    break
+                refused = "\n".join(line for line in pushed.stdout.splitlines() if line.startswith("!"))
+                detail = remote_error(tree.repo, tree.remote, pushed.stderr + "\n" + refused)
+                transient = not refused and bool(_TRANSIENT.search(pushed.stderr)) and not _REFUSED.search(pushed.stderr)
+            if delay is None or not transient:
+                raise WorkspaceError("push_failed", f"Cannot push {tree.branch} to {tree.remote}: {detail}")
+            pause(delay)
+        try:
+            listed = git(tree.repo, "ls-remote", tree.remote, ref, check=False, network=True)
+        except subprocess.TimeoutExpired:
+            raise WorkspaceError("push_failed", "Pushed, but the remote could not be read back") from None
+        seen = listed.stdout.split()[:1]
+        if listed.returncode or seen != [head]:
+            raise WorkspaceError("push_failed", "Pushed, but the remote branch is not at the pushed commit")
+
+    def remote_status(self, saved):
+        """For doctor: (reachable, detail) for a registered workspace, or None without an origin."""
+        try:
+            repo = repository(saved["path"])
+        except WorkspaceError as exc:
+            return False, str(exc)
+        if origin(repo) is None:
+            return None
+        try:
+            listed = git(repo, "ls-remote", "--heads", "origin", check=False, network=True)
+        except subprocess.TimeoutExpired:
+            return False, "timed out"
+        if listed.returncode:
+            return False, remote_error(repo, "origin", listed.stderr)
+        return True, f"{len(listed.stdout.splitlines())} branches"

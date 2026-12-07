@@ -47,6 +47,13 @@ def main(argv=None):
         for driver in drivers:
             card = driver.probe()
             print(card.name, card.version or card.detail)
+        from .workspace import Workspaces
+        for saved in config.data["workspaces"].values():
+            state = Workspaces(config).remote_status(saved)
+            if state is None:
+                print(f"workspace {saved['name']}: no origin remote; results stay on this machine")
+            else:
+                print(f"workspace {saved['name']}: origin " + ("reachable" if state[0] else "NOT reachable") + f" ({state[1]})")
         import platform
         client = Client(config.data)
         # Unsupported protocol authenticates but cannot mutate a device or claim a job.

@@ -9,6 +9,7 @@ from . import __version__
 from .client import RemoteError, encode
 from .drivers.base import RunSpec, DriverOutcome
 from .protocol import Buffer
+from .workspace import WorkspaceError
 
 
 logger = logging.getLogger(__name__)
@@ -193,6 +194,17 @@ class Supervisor:
                                         model=run["model"], clean=sink.clean,
                                         at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
                         result = self.workspace.finalize(tree, outcome.final_message, note)
+                        if tree.remote:
+                            result.update(pushed=False, remote=tree.remote)
+                            if note:
+                                # The heartbeat thread is still running, so the lease holds during the push.
+                                try:
+                                    self.workspace.publish(tree, result["head_sha"])
+                                    result["pushed"] = True
+                                except WorkspaceError as exc:
+                                    status = "failed"
+                                    outcome = DriverOutcome("failed", outcome.final_message, outcome.usage,
+                                                            dict(code=exc.code, message=str(exc)))
             except Exception as exc:
                 status = "failed"
                 outcome = DriverOutcome("failed", error=dict(code="internal", message=str(exc)))
