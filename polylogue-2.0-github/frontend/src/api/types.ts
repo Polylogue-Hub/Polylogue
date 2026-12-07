@@ -900,12 +900,42 @@ export interface RunInput {
   continue_from?: string
 }
 
+export interface RunnerAgentInput {
+  name: string
+  role: string
+  runner_id: string
+  workspace_id: string
+  driver: string
+  model?: string | null
+}
+
+export interface RunnerAgent extends RunnerAgentInput {
+  id: string
+  session_id: string
+  owner_id: string
+  owner_name: string
+  runner_name: string | null
+  online: boolean
+  workspace_name: string | null
+  remote_id: string | null
+  model: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type RunnerAgentRunInput = Pick<RunInput, 'prompt' | 'continue_from' | 'client_id'>
+
 export interface AgentRun {
   id: string
   session_id: string
   runner_id: string
   created_by: string
+  created_by_name: string
   created_at: string
+  agent_id: string | null
+  agent_name: string | null
+  agent_role: string | null
+  policy: { mode: NonNullable<RunInput['mode']>; timeout_s: number }
   runner_name: string
   workspace_name: string
   prompt: string
@@ -958,9 +988,11 @@ export type RunnerEvent =
 
 export type SessionEvent =
   | RunnerEvent
+  | { type: 'runner_agents'; runner_agents: RunnerAgent[] }
   | {
       type: 'snapshot'
       agent_runs?: AgentRun[]
+      runner_agents?: RunnerAgent[]
       session: Session
       posts: Post[]
       tasks: Task[]

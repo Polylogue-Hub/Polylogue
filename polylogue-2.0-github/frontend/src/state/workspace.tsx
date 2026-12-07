@@ -3,6 +3,7 @@ import {
   ws,
   type Agent,
   type AgentRun,
+  type RunnerAgent,
   type RunnerEvent,
   type ApprovalItem,
   type ConnStatus,
@@ -103,6 +104,7 @@ export function useWorkspace() {
 
 export interface Bench {
   agentRuns: AgentRun[]
+  runnerAgents: RunnerAgent[]
   snapshotVersion: number
   session: Session | null
   posts: Post[]
@@ -114,7 +116,7 @@ export interface Bench {
   events: RoomEventItem[]
   memory: SessionMemory | null
 }
-const empty: Bench = { agentRuns: [], snapshotVersion: 0, session: null, posts: [], tasks: [], files: [], branches: [], worktrees: [], approvals: [], events: [], memory: null }
+const empty: Bench = { agentRuns: [], runnerAgents: [], snapshotVersion: 0, session: null, posts: [], tasks: [], files: [], branches: [], worktrees: [], approvals: [], events: [], memory: null }
 
 function upsert<T extends { id: string }>(list: T[], x: T): T[] {
   const i = list.findIndex((y) => y.id === x.id)
@@ -132,6 +134,7 @@ function reducer(s: Bench, e: SessionEvent | { type: 'reset' }): Bench {
         ...s,
         session: e.session,
         agentRuns: e.agent_runs ?? [],
+        runnerAgents: e.runner_agents ?? [],
         snapshotVersion: s.snapshotVersion + 1,
         posts: e.posts,
         tasks: e.tasks,
@@ -142,6 +145,7 @@ function reducer(s: Bench, e: SessionEvent | { type: 'reset' }): Bench {
         events: e.events ?? [],
         memory: e.memory ?? null,
       }
+    case 'runner_agents': return { ...s, runnerAgents: e.runner_agents }
     case 'agent_run': return { ...s, agentRuns: upsert(s.agentRuns, e.agent_run) }
     case 'session': return { ...s, session: e.session }
     case 'post': return { ...s, posts: upsert(s.posts, e.post) }

@@ -253,6 +253,8 @@ interface Store {
   tasks: Task[]
   files: SessionFile[]
   listeners: Set<(e: SessionEvent) => void>
+  runnerAgents?: import('./types').RunnerAgent[]
+  agentRuns?: import('./types').AgentRun[]
 }
 const stores = new Map<string, Store>()
 const invites = new Map<string, string>() // code → session id
@@ -277,8 +279,17 @@ function emit(st: Store, e: SessionEvent) {
   const copy = clone(e)
   st.listeners.forEach((l) => setTimeout(() => l(copy), 0))
 }
+export function mockRunnerSession(id: string) {
+  return store(id).session
+}
+
 export function emitMockRunner(id: string, event: SessionEvent) {
-  emit(store(id), event)
+  const st = store(id)
+  if (event.type === 'runner_agents') st.runnerAgents = clone(event.runner_agents)
+  if (event.type === 'agent_run') {
+    st.agentRuns = [...(st.agentRuns ?? []).filter(run => run.id !== event.agent_run.id), clone(event.agent_run)]
+  }
+  emit(st, event)
 }
 function touch(st: Store, preview?: string) {
   st.session.updated_at = now()
@@ -949,7 +960,9 @@ export const workspaceMock: WorkspaceApi = {
       st.listeners.add(l)
       opts.onStatus('open')
       refreshCounts(st)
-      opts.onEvent(clone({ type: 'snapshot', session: st.session, posts: st.posts, tasks: st.tasks, files: visibleFiles(st) }))
+      opts.onEvent(clone({ type: 'snapshot', session: st.session, posts: st.posts, tasks: st.tasks, files: visibleFiles(st),
+        runner_agents: st.runnerAgents ?? [],
+        agent_runs: (st.agentRuns ?? []).slice().sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 20) }))
     }, 120)
     return { close() { closed = true; st.listeners.delete(l) } }
   },
