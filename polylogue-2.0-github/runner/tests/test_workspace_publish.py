@@ -146,3 +146,14 @@ class PrepareWithRemoteTests(TestCase):
         self.assertIsNone(tree.remote)
         self.assertEqual(head(self.a, "refs/remotes/origin/main"), stale)
         self.ws.discard(tree)
+
+    def test_task_branch_name_is_checked(self):
+        self.push_task_branch_from_b()
+        other = dict(self.resume, id="arun_" + "2" * 32)
+        tree = self.ws.prepare(other)  # a continuing run has its own id and the task's branch
+        self.assertEqual(tree.branch, BRANCH)
+        self.ws.discard(tree)
+        self.assertEqual(self.error(dict(self.spec, id="arun_" + "2" * 32)).code, "workspace_invalid")
+        for name in ("main", "polylogue/arun/../../main", "polylogue/arun/1111111", "refs/heads/polylogue/arun/11111111"):
+            with self.subTest(name=name):
+                self.assertEqual(self.error(dict(other, work_branch=name)).code, "workspace_invalid")

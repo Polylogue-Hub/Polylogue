@@ -48,6 +48,16 @@ def origin(path):
     return dict(name="origin", id=remote_id(url.stdout.strip(), repo))
 
 
+HANDOFF_ROOT = "handoff"
+
+
+def handoff_numbers(folder):
+    """Numbers of the NN.md documents already in a task's handoff folder."""
+    if not folder.is_dir():
+        return []
+    return [int(entry.stem) for entry in folder.iterdir() if re.fullmatch(r"[0-9]{2,}\.md", entry.name)]
+
+
 def remote_error(repo, remote, output):
     """Git's own explanation, without the remote address or anything that signs in to it."""
     text = output.strip()
@@ -119,12 +129,15 @@ class Workspaces:
         dest = self.location(spec["id"])
         if dest.is_relative_to(repo):
             raise WorkspaceError("workspace_invalid", "Worktree must be outside the registered repository")
-        branch = "polylogue/arun/" + spec["id"][-8:]
-        if spec["work_branch"] != branch:
-            raise WorkspaceError("workspace_invalid", "Unexpected task branch")
         publish = spec.get("publish")
         remote = publish["remote"] if publish else None
         resume = bool(publish and publish.get("continue"))
+        branch = spec["work_branch"]
+        # A new task owns the branch named after its run. A continuing run works on the
+        # branch of the first run in its task, so only the shape of the name can be checked.
+        if not re.fullmatch(r"polylogue/arun/[0-9a-f]{8}", branch) or (
+                not resume and branch != "polylogue/arun/" + spec["id"][-8:]):
+            raise WorkspaceError("workspace_invalid", "Unexpected task branch")
         if remote is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", remote):
             raise WorkspaceError("workspace_invalid", "Unexpected remote name")
         base = spec["base_ref"]
@@ -168,20 +181,83 @@ class Workspaces:
     def discard(self, tree):
         git(tree.repo, "worktree", "remove", "--force", str(tree.path))
 
-    def finalize(self, tree, message):
+    def commit(self, path, message):
+        config = []
+        for key, fallback in [("user.name", "Polylogue Runner"), ("user.email", "runner@polylogue.invalid")]:
+            if not git(path, "config", "--get", key, check=False).stdout.strip():
+                config.extend(["-c", f"{key}={fallback}"])
+        git(path, *config, "commit", "-m", message)
+
+    def staged(self, path):
+        state = git(path, "diff", "--cached", "--quiet", check=False)
+        if state.returncode not in (0, 1):
+            raise WorkspaceError("internal", "Cannot read staged changes")
+        return bool(state.returncode)
+
+    def handoff_dir(self, tree, handoff):
+        """The task's folder inside the checkout. The server names it; accept only the expected one."""
+        expected = HANDOFF_ROOT + "/" + tree.branch.rsplit("/", 1)[1]
+        if handoff["dir"] != expected:
+            raise WorkspaceError("workspace_invalid", "Unexpected handoff folder")
+        return tree.path / HANDOFF_ROOT / tree.branch.rsplit("/", 1)[1]
+
+    def handoff_hint(self, tree, handoff):
+        """What a continuing agent is told to read first, or "" when no document exists yet."""
+        numbers = handoff_numbers(self.handoff_dir(tree, handoff))
+        if not numbers:
+            return ""
+        return (f"开始前请先阅读 `{handoff['dir']}/` 目录下的交接文档，"
+                f"最新的一份是 `{handoff['dir']}/{max(numbers):02d}.md`。\n\n")
+
+    def write_handoff(self, tree, handoff, message):
+        """Write the next numbered document and commit it apart from the agent's changes (plan D9)."""
+        path, clean = tree.path, handoff["clean"]
+        folder = self.handoff_dir(tree, handoff)
+        number = max(handoff_numbers(folder), default=0) + 1
+        names = git(path, "diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", tree.base_sha, "HEAD",
+                    "--", ".", f":(exclude,top){HANDOFF_ROOT}").stdout.split("\0")
+        labels = dict(A="新增", D="删除")
+        files = [f"- `{name}`（{labels.get(kind[:1], '修改')}）" for kind, name in zip(names[0::2], names[1::2])]
+        if len(files) > 200:
+            files = files[:200] + [f"- 另有 {len(files) - 200} 个文件"]
+        prompt = clean(handoff["prompt"]).strip()
+        title = next((line.strip() for line in prompt.splitlines() if line.strip()), "")[:60]
+        cell = lambda value: " ".join(str(value).split()).replace("|", r"\|")
+        agent = handoff["driver"] + (" · " + handoff["model"] if handoff.get("model") else "")
+        text = "\n".join([
+            f"# 交接 {number:02d} · {title}", "",
+            "| 项 | 值 |", "| --- | --- |",
+            f"| 任务分支 | `{tree.branch}` |",
+            f"| 运行 | `{handoff['run_id']}` |",
+            f"| 发起人 | {cell(clean(handoff['author']))} |",
+            f"| Agent | {cell(agent)} |",
+            f"| 起点提交 | `{tree.base_sha[:12]}` |",
+            f"| 时间 | {handoff['at']} |", "",
+            "## 任务", "", prompt, "",
+            "## 结果", "", clean(message).strip() or "无", "",
+            "## 改动的文件", "", *(files or ["无"]), "",
+            "## 接手", "", "```bash",
+            f"git fetch {tree.remote} {tree.branch}", f"git switch {tree.branch}", "```", ""])
+        folder.mkdir(parents=True, exist_ok=True)
+        relative = f"{handoff['dir']}/{number:02d}.md"
+        (folder / f"{number:02d}.md").write_text(text.replace("\r\n", "\n"), encoding="utf8", newline="\n")
+        # Anything the agent itself left under handoff/ belongs to this commit, never to the code commit.
+        git(path, "add", "-A", "--", HANDOFF_ROOT)
+        self.commit(path, f"polylogue: handoff {tree.branch.rsplit('/', 1)[1]}/{number:02d}")
+        return relative
+
+    def finalize(self, tree, message, handoff=None):
         path = tree.path
         if git(path, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip() != "refs/heads/"+tree.branch:
             raise WorkspaceError("internal", "Task checkout changed branch; retaining worktree for inspection")
-        git(path, "add", "-A")
-        staged = git(path, "diff", "--cached", "--quiet", check=False)
-        if staged.returncode not in (0, 1):
-            raise WorkspaceError("internal", "Cannot read staged changes")
-        if staged.returncode:
-            config = []
-            for key, fallback in [("user.name", "Polylogue Runner"), ("user.email", "runner@polylogue.invalid")]:
-                if not git(path, "config", "--get", key, check=False).stdout.strip():
-                    config.extend(["-c", f"{key}={fallback}"])
-            git(path, *config, "commit", "-m", "polylogue: agent run " + path.name)
+        if handoff:
+            self.handoff_dir(tree, handoff)
+            git(path, "add", "-A", "--", ".", f":(exclude,top){HANDOFF_ROOT}")
+        else:
+            git(path, "add", "-A")
+        if self.staged(path):
+            self.commit(path, "polylogue: agent run " + path.name)
+        written = self.write_handoff(tree, handoff, message) if handoff else None
         head = git(path, "rev-parse", "HEAD").stdout.strip()
         rows = git(path, "diff", "--no-ext-diff", "--numstat", tree.base_sha, head).stdout.splitlines()
         adds = deletes = 0
@@ -195,6 +271,9 @@ class Workspaces:
             preview = output.read(80000).decode("utf8", "replace")[:20000]
         commits = int(git(path, "rev-list", "--count", tree.base_sha+".."+head).stdout)
         self.discard(tree)
-        return dict(base_sha=tree.base_sha, head_sha=head, work_branch=tree.branch, no_changes=not rows,
-                    commits=commits, files_changed=len(rows), additions=adds, deletions=deletes,
-                    diff_preview=preview, final_message=message[-30000:])
+        result = dict(base_sha=tree.base_sha, head_sha=head, work_branch=tree.branch, no_changes=not rows,
+                      commits=commits, files_changed=len(rows), additions=adds, deletions=deletes,
+                      diff_preview=preview, final_message=message[-30000:])
+        if written:
+            result["handoff_path"] = written
+        return result

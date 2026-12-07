@@ -1,5 +1,6 @@
 import logging
 from dataclasses import asdict
+from datetime import datetime, timezone
 import platform
 import threading
 import time
@@ -138,6 +139,10 @@ class Supervisor:
 
     def execute(self, run, lease):
         ident = run["id"]
+        if "publish" not in self.features or not run.get("publish"):
+            # Publishing is all or nothing: without the negotiated feature the run ends as in phase 1.
+            run = {key: value for key, value in run.items() if key not in ("publish", "handoff")}
+        handoff = run.get("handoff")
         # Construct the sink before validating the checkout so a local setup
         # error can still be reported with the current lease.
         sink = Buffer(self.client.token, self.config.home / "worktrees" / ident)
@@ -154,7 +159,10 @@ class Supervisor:
             if not info or not info.available:
                 outcome = DriverOutcome("failed", error=dict(code="driver_unavailable", message="Driver unavailable"))
             elif not beat.lost.is_set():
-                spec = RunSpec(ident, run["prompt"], run["model"], run["policy"]["mode"], run["policy"]["timeout_s"])
+                prompt = run["prompt"]
+                if handoff and run["publish"].get("continue"):
+                    prompt = self.workspace.handoff_hint(tree, handoff) + prompt
+                spec = RunSpec(ident, prompt, run["model"], run["policy"]["mode"], run["policy"]["timeout_s"])
                 sink.emit("run.started", driver=info.name, driver_version=info.version, model=spec.model,
                           base_sha=tree.base_sha, work_branch=run["work_branch"])
                 if beat.cancel.is_set() or beat.rejection is not None:
@@ -179,7 +187,12 @@ class Supervisor:
                     if beat.lost.is_set():
                         self.workspace.discard(tree)
                     else:
-                        result = self.workspace.finalize(tree, outcome.final_message)
+                        note = None
+                        if handoff and status == "succeeded" and beat.rejection is None:
+                            note = dict(handoff, run_id=ident, prompt=run["prompt"], driver=run["driver"],
+                                        model=run["model"], clean=sink.clean,
+                                        at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                        result = self.workspace.finalize(tree, outcome.final_message, note)
             except Exception as exc:
                 status = "failed"
                 outcome = DriverOutcome("failed", error=dict(code="internal", message=str(exc)))
