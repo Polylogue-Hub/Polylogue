@@ -146,7 +146,7 @@ class Supervisor:
         handoff = run.get("handoff")
         # Construct the sink before validating the checkout so a local setup
         # error can still be reported with the current lease.
-        sink = Buffer(self.client.token, self.config.home / "worktrees" / ident)
+        sink = Buffer(self.client.token, self.config.home / "worktrees" / ident, self.config.home)
         beat = Heartbeat(self.client, ident, lease, sink, self.interval)
         tree = handle = result = None
         outcome = DriverOutcome("failed", error=dict(code="internal", message="Run did not finish"))

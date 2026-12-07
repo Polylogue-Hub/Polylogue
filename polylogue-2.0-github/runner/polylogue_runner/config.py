@@ -40,7 +40,8 @@ def server_url(value, local_http=False):
 
 class Config:
     def __init__(self, home=None):
-        self.home = Path(home or Path.home() / ".polylogue-runner").resolve()
+        configured = os.environ.get("POLYLOGUE_RUNNER_HOME")
+        self.home = Path(home if home is not None else configured or Path.home() / ".polylogue-runner").resolve()
         self.path = self.home / "config.json"
         self.data = json.loads(self.path.read_text("utf8")) if self.path.is_file() else {"workspaces": {}}
 

@@ -43,6 +43,7 @@ def main(argv=None):
     if getattr(args, "enable_mock", False):
         drivers.append(MockDriver())
     if args.command == "doctor":
+        print(f"Runner home: {config.home}")
         print(git(Path.cwd(), "--version").stdout.strip())
         for driver in drivers:
             card = driver.probe()

@@ -23,11 +23,13 @@ def path_spellings(path):
 
 
 class Buffer:
-    def __init__(self, token, path):
+    def __init__(self, token, path, runner_home=None):
         self.token = token
         paths = [(p, ".") for p in path_spellings(path)]
         paths.extend((p, "~") for p in path_spellings(Path.home()))
-        windows = bool(re.match(r"^[A-Za-z]:", str(path)))
+        if runner_home is not None:
+            paths.extend((p, "[runner]") for p in path_spellings(runner_home))
+        windows = any(re.match(r"^[A-Za-z]:", p) for p, _ in paths)
         self.path_rules = [(re.compile(re.escape(p), re.IGNORECASE if windows else 0), replacement)
                            for p, replacement in paths]
         self.secrets = [token, *(p for p, _ in paths)]
