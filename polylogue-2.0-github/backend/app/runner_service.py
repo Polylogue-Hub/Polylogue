@@ -10,6 +10,7 @@ from .workbench_state import public
 
 RUNS = "wb_agent_runs"
 RUNNERS = "wb_runners"
+AGENTS = "wb_runner_agents"
 LEASED = {"claimed", "running"}
 ACTIVE = LEASED | {"queued"}
 TTL = 60
@@ -20,6 +21,23 @@ def online(runner, instant):
     seen = runner.get("last_seen_at")
     return bool(not runner["revoked_at"] and seen and
                 instant - datetime.fromisoformat(seen) <= timedelta(seconds=45))
+
+
+def agent_view(db, agent, instant):
+    owner = db.get("users", agent["owner_id"]) or {}
+    runner = db.get(RUNNERS, agent["runner_id"]) or {}
+    if runner.get("revoked_at"):
+        runner = {}
+    workspace = next((w for w in runner.get("workspaces", ()) if w["id"] == agent["workspace_id"]), {})
+    return dict(public(agent), owner_name=owner.get("name", agent["owner_id"]),
+                runner_name=runner.get("name"), workspace_name=workspace.get("name"),
+                remote_id=(workspace.get("remote") or {}).get("id"),
+                online=bool(workspace and online(runner, instant)))
+
+
+def room_agents(db, room, instant):
+    return [agent_view(db, agent, instant) for agent in db.room_records(AGENTS, room["id"])
+            if agent["owner_id"] in room["member_ids"]]
 
 
 def handoff_dir(run):
@@ -232,3 +250,5 @@ def purge_room_agent_runs(db, rid):
     for run in db.room_records(RUNS, rid):
         db.delete_run_events(run["id"])
         db.delete(RUNS, run["id"])
+    for agent in db.room_records(AGENTS, rid):
+        db.delete(AGENTS, agent["id"])

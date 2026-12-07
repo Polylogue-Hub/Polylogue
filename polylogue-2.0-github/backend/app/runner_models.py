@@ -1,6 +1,7 @@
 """Wire models for Runner protocol v1."""
+import re
 from typing import Annotated, Literal
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 Short = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 Count = Annotated[int, Field(ge=0)]
@@ -185,3 +186,19 @@ class Create(Wire):
     client_id: Short | None = None
     # Continue the task of an earlier, pushed run on its branch.
     continue_from: Short | None = None
+
+
+class RunnerAgent(Wire):
+    name: str
+    role: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    runner_id: Short
+    workspace_id: Short
+    driver: Short
+    model: Short | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, name):
+        if not re.fullmatch(r"[^\s@]{1,16}", name):
+            raise ValueError("Expected 1–16 characters, without whitespace or @")
+        return name
