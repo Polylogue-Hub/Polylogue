@@ -224,7 +224,7 @@ async def create_run(rid: str, data: m.Create, request: Request, user=Depends(cu
         if data.client_id:
             for run in runs:
                 if run["created_by"] == user["id"] and run["client_id"] == data.client_id:
-                    return public(run)
+                    return s.view(run)
         runner = db.get(s.RUNNERS, data.runner_id)
         require_can(user, "agent_run.create", room=room, runner=runner)
         if not s.online(runner, instant):
@@ -234,19 +234,27 @@ async def create_run(rid: str, data: m.Create, request: Request, user=Depends(cu
         workspace = next((w for w in runner["workspaces"] if w["id"] == data.workspace_id), None)
         if not workspace:
             raise ApiError(400, "workspace_unknown", "Unknown workspace")
-        try:
-            branch = normalize_branch_ref(data.base_ref or room.get("base_branch") or "main").removeprefix("refs/heads/")
-        except MergeBlocked as exc:
-            raise ApiError(400, "invalid_branch", "Invalid Git branch") from exc
+        previous = None
+        if data.continue_from:
+            previous = s.continuation(db, rid, data.continue_from, workspace)
+            if data.mode != "workspace_write":
+                raise ApiError(400, "continue_unavailable", "A continuing run must be able to write")
+            # The task keeps the base of its first run; base_ref in this request is ignored.
+            branch = previous["base_ref"]
+        else:
+            try:
+                branch = normalize_branch_ref(data.base_ref or room.get("base_branch") or "main").removeprefix("refs/heads/")
+            except MergeBlocked as exc:
+                raise ApiError(400, "invalid_branch", "Invalid Git branch") from exc
         if sum(r["status"] in s.ACTIVE for r in runs) >= 3:
             raise ApiError(409, "too_many_runs", "Room already has three active runs")
         spec = dict(driver=data.driver, model=data.model, prompt=data.prompt, base_ref=branch,
                     policy=dict(mode=data.mode, timeout_s=data.timeout_s), client_id=data.client_id)
-        run = s.queued(db, room, user, runner, workspace, spec, instant, notices)
+        run = s.queued(db, room, user, runner, workspace, spec, instant, notices, previous)
         audit(db, user, "agent_run.create", "agent_run", run["id"])
     publish(request, notices)
     request.app.state.runner_hub.wake(data.runner_id)
-    return public(run)
+    return s.view(run)
 
 
 @runner_router.get(ROOM)
@@ -260,7 +268,7 @@ async def list_runs(rid: str, request: Request, limit: int = Query(50, ge=1, le=
 async def detail(rid: str, ident: str, request: Request, user=Depends(current_user)):
     db = request.app.state.db
     room_access(db, rid, user)
-    return public(room_run(db, rid, ident))
+    return s.view(room_run(db, rid, ident))
 
 
 @runner_router.get(ROOM + "/{ident}/events")

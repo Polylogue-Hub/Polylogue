@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta
 from hashlib import sha256
 import json
+from urllib.parse import quote
 
 from .auth import ApiError
 from .db import new_id
@@ -21,14 +22,43 @@ def online(runner, instant):
                 instant - datetime.fromisoformat(seen) <= timedelta(seconds=45))
 
 
+def handoff_dir(run):
+    """Folder on the task branch for this task's handoff documents: handoff/<task number>."""
+    return "handoff/" + run["work_branch"].rsplit("/", 1)[1]
+
+
+def pushed(run):
+    return bool(run["status"] == "succeeded" and (run.get("result") or {}).get("pushed"))
+
+
+def handoff(run):
+    """What another member needs to take the task over. None until the branch is on the remote."""
+    if not pushed(run):
+        return None
+    result, branch = run["result"], run["work_branch"]
+    remote = result.get("remote") or "origin"
+    compare = None
+    if (run.get("remote_id") or "").startswith("github.com/"):
+        # Opens GitHub's "new pull request" page; nothing is created until the member confirms there.
+        compare = (f"https://{quote(run['remote_id'], safe='/')}/compare/"
+                   f"{quote(run['base_ref'], safe='/')}...{quote(branch, safe='/')}?expand=1")
+    return dict(path=result.get("handoff_path"),
+                pull_command=f"git fetch {remote} {branch} && git switch {branch}", compare_url=compare)
+
+
+def view(run):
+    """A run as members see it."""
+    return dict(public(run), handoff=handoff(run))
+
+
 def room_runs(db, rid, limit):
-    return [public(r) for r in reversed(db.room_records(RUNS, rid)[-limit:])]
+    return [view(r) for r in reversed(db.room_records(RUNS, rid)[-limit:])]
 
 
 def save(db, run, notices, changed=True):
     db.put(RUNS, run["id"], run)
     if changed:
-        notices.append((run["session_id"], {"type": "agent_run", "agent_run": public(run)}))
+        notices.append((run["session_id"], {"type": "agent_run", "agent_run": view(run)}))
 
 
 def event(db, run, instant, notices, kind, **fields):
@@ -42,12 +72,29 @@ def event(db, run, instant, notices, kind, **fields):
     notices.append((run["session_id"], dict(type="agent_run_event", agent_run_id=run["id"], event=value)))
 
 
-def queued(db, room, user, runner, workspace, spec, instant, notices):
+def continuation(db, rid, ident, workspace):
+    """The run a new run may continue, after the checks of plan 4.3."""
+    previous = db.get(RUNS, ident)
+    if not previous or previous["session_id"] != rid or not pushed(previous):
+        raise ApiError(400, "continue_unavailable", "Only a succeeded run of this room whose branch was pushed can be continued")
+    remote = workspace.get("remote") or {}
+    if not previous.get("remote_id") or remote.get("id") != previous["remote_id"]:
+        raise ApiError(400, "workspace_remote_mismatch", "The workspace is not a clone of the repository that run was pushed to")
+    return previous
+
+
+def queued(db, room, user, runner, workspace, spec, instant, notices, previous=None):
     ident = new_id("arun")
+    remote = workspace.get("remote") or {}
     run = dict(spec, id=ident, session_id=room["id"], created_by=user["id"], created_by_name=user["name"],
                runner_id=runner["id"], runner_owner_id=runner["owner_id"], runner_name=runner["name"],
                workspace_id=workspace["id"], workspace_name=workspace["name"],
-               work_branch="polylogue/arun/" + ident[-8:], attempt=0, status="queued",
+               remote_id=remote.get("id"), _remote=remote.get("name"),
+               # One task, one branch: a continuing run commits to the branch of the task's first run.
+               task_id=previous["task_id"] if previous else ident,
+               continue_from=previous["id"] if previous else None,
+               work_branch=previous["work_branch"] if previous else "polylogue/arun/" + ident[-8:],
+               attempt=0, status="queued",
                error=None, result=None, usage=None, cancel_requested_at=None, cancel_requested_by=None,
                created_at=instant.isoformat(), claimed_at=None, started_at=None, finished_at=None,
                last_seq=0, events_truncated=False, _lease=None, _last_client_seq=0)
@@ -99,7 +146,12 @@ def claim(db, runner, instant, notices):
         event(db, run, instant, notices, "run.claimed", runner_name=runner["name"], attempt=attempt)
         save(db, run, notices)
         fields = "id session_id driver model prompt workspace_id base_ref work_branch policy attempt".split()
-        return dict(agent_run={k: run[k] for k in fields}, lease=dict(fencing_token=attempt, ttl_s=TTL))
+        job = {k: run[k] for k in fields}
+        # Only a Runner that negotiated "publish" reports a remote, so only it receives these.
+        if run.get("remote_id") and run["policy"].get("mode") == "workspace_write":
+            job["publish"] = {"remote": run["_remote"], "continue": bool(run.get("continue_from"))}
+            job["handoff"] = dict(dir=handoff_dir(run), author=run["created_by_name"])
+        return dict(agent_run=job, lease=dict(fencing_token=attempt, ttl_s=TTL))
     return {"agent_run": None}
 
 
@@ -142,7 +194,7 @@ def complete(db, run, payload, instant, notices):
             raise ApiError(409, "lease_lost", "Stale lease")
         if digest != run["_completion"]:
             raise ApiError(409, "run_closed", "Different result already recorded")
-        return public(run)
+        return view(run)
     verify_lease(run, payload["fencing_token"], instant)
     if payload["last_client_seq"] != run["_last_client_seq"]:
         raise gap(run["_last_client_seq"] + 1)
@@ -150,7 +202,7 @@ def complete(db, run, payload, instant, notices):
         raise ApiError(409, "not_started", "Missing run.started")
     run.update(result=payload["result"], usage=payload["usage"], _completion=digest)
     terminal(db, run, payload["status"], payload["error"], instant, notices)
-    return public(run)
+    return view(run)
 
 
 def cancel(db, run, user, instant, notices):
@@ -163,7 +215,7 @@ def cancel(db, run, user, instant, notices):
             terminal(db, run, "cancelled", None, instant, notices)
         else:
             save(db, run, notices)
-    return public(run)
+    return view(run)
 
 
 def purge_room_agent_runs(db, rid):

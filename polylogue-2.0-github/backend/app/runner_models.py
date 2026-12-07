@@ -178,3 +178,5 @@ class Create(Wire):
     mode: Literal["workspace_write", "read_only"] = "workspace_write"
     timeout_s: int = Field(default=1800, ge=60, le=7200)
     client_id: Short | None = None
+    # Continue the task of an earlier, pushed run on its branch.
+    continue_from: Short | None = None
