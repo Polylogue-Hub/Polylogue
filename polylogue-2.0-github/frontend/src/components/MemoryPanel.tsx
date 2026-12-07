@@ -1,11 +1,27 @@
 import { useEffect, useState } from 'react'
-import type { MemoryItem, MemoryKind, MemoryScope, SessionMemory } from '../api'
+import type { MemoryActor, MemoryChange, MemoryItem, MemoryKind, MemoryScope, SessionMemory } from '../api'
 import { NotReadyError, v12 } from '../api/v12client'
 import { useToast } from '../state/toast'
 import { Icon } from './Icon'
 
 const KIND: Record<MemoryKind, string> = { decision: '约定', fact: '事实', preference: '偏好', todo: '待办', summary: '摘要' }
 const ORDER: MemoryKind[] = ['decision', 'todo', 'fact', 'preference', 'summary']
+const ACTION: Record<MemoryChange['action'], string> = { create: '新增', update: '修改', delete: '删除' }
+
+function actorName(actor: MemoryActor) {
+  if (actor.agent_name) return actor.agent_name + '（' + actor.user_name + '）'
+  return actor.run_id ? 'Runner（' + actor.user_name + '）' : actor.user_name
+}
+
+function revision(item: MemoryItem, hasSource = true) {
+  if (item.version === undefined || item.version <= 1) return ''
+  const editor = item.updated_by ? ' · ' + actorName(item.updated_by) + ' 修改' : ''
+  return (hasSource ? ' · ' : '') + '第 ' + item.version + ' 版' + editor
+}
+
+function preview(content: string) {
+  return Array.from(content).slice(0, 80).join('')
+}
 
 export function MemoryPanel({ sessionId, pushed }: { sessionId: string; pushed?: SessionMemory | null }) {
   const toast = useToast()
@@ -18,6 +34,8 @@ export function MemoryPanel({ sessionId, pushed }: { sessionId: string; pushed?:
   const [q, setQ] = useState('')
   const [showOld, setShowOld] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
+  const [history, setHistory] = useState<{ sessionId: string; changes?: MemoryChange[]; error?: string } | null>(null)
 
   useEffect(() => {
     if (pushed) return
@@ -31,6 +49,18 @@ export function MemoryPanel({ sessionId, pushed }: { sessionId: string; pushed?:
     return () => { active = false }
   }, [sessionId, pushed, toast])
   useEffect(() => { if (pushed) setMem(pushed) }, [pushed])
+  const items = mem?.items
+  useEffect(() => {
+    if (!showHistory || !items) return
+    let active = true
+    v12.memoryHistory(sessionId).then(({ changes }) => {
+      if (active) setHistory({ sessionId, changes })
+    }).catch((error: Error) => {
+      if (active) setHistory({ sessionId, error: error.message })
+    })
+    return () => { active = false }
+  }, [showHistory, sessionId, items])
+  const roomHistory = history?.sessionId === sessionId ? history : null
 
   if (missing) return (
     <div className="mem-missing">
@@ -136,7 +166,7 @@ export function MemoryPanel({ sessionId, pushed }: { sessionId: string; pushed?:
                 <button className="icon-btn xs" title="删除" disabled={m.can_edit === false} onClick={() => forget(m)}><Icon name="x" size={12} /></button>
               </div>
               <div className="mem-src">
-                {m.source?.author || '团队'}{m.pinned ? ' · 置顶' : ''}{m.scope === 'user' ? ' · 跨房间' : ''}{m.confirmed_by ? ` · ${m.confirmed_by} 确认` : ''}
+                {m.source?.author || '团队'}{m.pinned ? ' · 置顶' : ''}{m.scope === 'user' ? ' · 跨房间' : ''}{m.confirmed_by ? ` · ${m.confirmed_by} 确认` : ''}{revision(m)}
               </div>
             </div>
           ))}
@@ -172,7 +202,12 @@ export function MemoryPanel({ sessionId, pushed }: { sessionId: string; pushed?:
             {todos.map((m) => (
               <div key={m.id} className="todo-row">
                 <input type="checkbox" checked={false} disabled={m.can_edit === false} onChange={() => forget(m)} aria-label={`完成 ${m.content}`} />
-                <span className="grow">{m.content}</span>
+                <div className="grow">
+                  <div>{m.content}</div>
+                  {(m.source?.author || revision(m, false)) && (
+                    <div className="mem-src">{m.source?.author}{revision(m, Boolean(m.source?.author))}</div>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -183,6 +218,25 @@ export function MemoryPanel({ sessionId, pushed }: { sessionId: string; pushed?:
         <Icon name="memory" size={12} /> 仅已确认的记忆会注入 Agent 上下文{mem.context_tokens ? `（约 ${mem.context_tokens.toLocaleString()} Token）` : ''}
       </div>
       {old > 0 && <button className="link-quiet" onClick={() => setShowOld((v) => !v)}>{showOld ? '隐藏' : '显示'}已过期或被取代的 {old} 条</button>}
+      <button className="link-quiet" aria-expanded={showHistory} onClick={() => setShowHistory((v) => !v)}>
+        变更记录
+      </button>
+      {showHistory && (
+        <section className="mem-cards" aria-label="共享记忆变更记录">
+          {!roomHistory && <p className="side-empty" role="status">正在读取变更记录…</p>}
+          {roomHistory?.error && <p className="side-empty" role="status">{roomHistory.error}</p>}
+          {roomHistory?.changes?.length === 0 && <p className="side-empty">暂无变更记录。</p>}
+          {roomHistory?.changes?.map((change) => (
+            <div className="mem-card" key={change.id}>
+              <div className="mem-src">
+                <time dateTime={change.at}>{new Date(change.at).toLocaleString()}</time>
+                {' · '}{actorName(change.by)}{' · '}{ACTION[change.action]}{' · '}{KIND[change.kind]}
+              </div>
+              <div className="mem-txt">{preview(change.content)}</div>
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   )
 }

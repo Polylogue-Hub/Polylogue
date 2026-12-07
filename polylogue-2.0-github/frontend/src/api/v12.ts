@@ -58,13 +58,34 @@ export interface Lobby {
 export type MemoryScope = 'session' | 'user'
 export type MemoryKind = 'fact' | 'preference' | 'decision' | 'todo' | 'summary'
 
+export interface MemoryActor {
+  user_id: string
+  user_name: string
+  agent_name: string | null
+  run_id: string | null
+}
+
+export interface MemoryChange {
+  id: string
+  session_id: string
+  memory_id: string
+  version: number
+  action: 'create' | 'update' | 'delete'
+  kind: MemoryKind
+  content: string
+  at: string
+  by: MemoryActor
+}
+
 export interface MemoryItem {
   id: string
   can_edit?: boolean
   scope: MemoryScope
   kind: MemoryKind
   content: string
-  source: { post_id?: string; task_id?: string; author: string } | null
+  source: { post_id?: string; task_id?: string; run_id?: string; author: string } | null
+  version?: number
+  updated_by?: MemoryActor | null
   created_at: string
   updated_at: string
   expires_at: string | null

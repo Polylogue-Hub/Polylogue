@@ -13,7 +13,7 @@ import {
   type TestRun,
   type WorktreeItem,
 } from './types'
-import type { Extension, MemoryItem, SessionMemory } from './v12'
+import type { Extension, MemoryActor, MemoryChange, MemoryItem, SessionMemory } from './v12'
 import type { V12Api } from './v12client'
 import { emitMockUserEvent } from './mock'
 import { lobbySimulate, lobbyStore, lobbyTouch, mockAgentsForLobby, toLobbyAgent } from './workspaceMock'
@@ -454,13 +454,38 @@ function apsOf(rid: string): ApprovalItem[] {
 }
 
 const memories = new Map<string, SessionMemory>()
+const memoryChanges = new Map<string, MemoryChange[]>()
+
+function memoryActor(): MemoryActor {
+  return { user_id: curUid(), user_name: NAME_OF[curUid()] ?? '林小舟', agent_name: null, run_id: null }
+}
+
+function recordMemoryChange(id: string, item: MemoryItem, action: MemoryChange['action'], by: MemoryActor, at = nowIso()) {
+  if (item.scope !== 'session') return
+  const changes = memoryChanges.get(id) ?? []
+  changes.unshift({
+    id: nid('mh_'), session_id: id, memory_id: item.id, version: item.version ?? 1,
+    action, kind: item.kind, content: item.content, at, by,
+  })
+  memoryChanges.set(id, changes)
+}
 function memOf(id: string): SessionMemory {
   let m = memories.get(id)
   if (!m) {
+    const planner = { user_id: 'u_yu', user_name: '小雨', agent_name: '规划', run_id: 'arun_mock_plan' }
+    const reviewer = { ...planner, agent_name: '检测', run_id: 'arun_mock_review' }
+    const decision: MemoryItem = {
+      id: nid('m_'), scope: 'session', kind: 'decision', content: '金额一律用 int64 分，禁止 float。',
+      source: { author: '规划（小雨）', run_id: planner.run_id },
+      version: 2, updated_by: reviewer, created_at: agoIso(120), updated_at: agoIso(15),
+      expires_at: null, superseded_by: null, pinned: true, confirmed: true, confirmed_by: null,
+    }
+    recordMemoryChange(id, { ...decision, version: 1, content: '金额用 int64 分。' }, 'create', planner, decision.created_at)
+    recordMemoryChange(id, decision, 'update', reviewer, decision.updated_at)
     m = {
       profile: { static: ['金额一律用 int64 分，禁止 float', '外部调用统一走 pkg/httpx，带超时与熔断'], dynamic: ['正在推进退款幂等与重试', '需协调 GET /api/orders#mode=detail 兼容性'], updated_at: agoIso(8) },
       items: [
-        { id: nid('m_'), scope: 'session', kind: 'decision', content: '金额一律用 int64 分，禁止 float。', source: { author: '林小舟' }, created_at: agoIso(120), updated_at: agoIso(120), expires_at: null, superseded_by: null, pinned: true, confirmed: true, confirmed_by: '林小舟' },
+        decision,
         { id: nid('m_'), scope: 'session', kind: 'fact', content: '外部调用统一走 pkg/httpx，带超时与熔断。', source: { author: '小雨' }, created_at: agoIso(80), updated_at: agoIso(80), expires_at: null, superseded_by: null, pinned: false, confirmed: true, confirmed_by: '小雨' },
         { id: nid('m_'), scope: 'session', kind: 'decision', content: '幂等 key 写入 DB 失败时必须回滚删除 Redis key，防止重试被永久拦截。', source: { author: 'Gemini 审查' }, created_at: agoIso(10), updated_at: agoIso(10), expires_at: null, superseded_by: null, pinned: false, confirmed: false, confirmed_by: null },
       ],
@@ -942,20 +967,52 @@ export const mockV12: V12Api = {
   },
 
   async memory(id) { return delay(memOf(id)) },
+  async memoryHistory(id, mid) {
+    memOf(id)
+    return delay({ changes: (memoryChanges.get(id) ?? []).filter((c) => mid === undefined || c.memory_id === mid).slice(0, 50) })
+  },
   async addMemory(id, input) {
     const m = memOf(id)
-    const me = NAME_OF[curUid()] ?? '林小舟'
-    const item: MemoryItem = { id: nid('m_'), ...input, expires_at: input.expires_at ?? null, source: { author: me }, created_at: nowIso(), updated_at: nowIso(), superseded_by: null, pinned: false, confirmed: input.confirmed ?? true, confirmed_by: me }
-    m.items.unshift(item); return delay(item)
+    const by = memoryActor()
+    const at = nowIso()
+    const confirmed = input.confirmed ?? true
+    const item: MemoryItem = {
+      id: nid('m_'), ...input, expires_at: input.expires_at ?? null, source: { author: by.user_name },
+      created_at: at, updated_at: at, superseded_by: null, pinned: false, confirmed,
+      confirmed_by: confirmed ? by.user_name : null, version: 1, updated_by: by,
+    }
+    m.items.unshift(item)
+    recordMemoryChange(id, item, 'create', by, at)
+    return delay(item)
   },
-  async updateMemory(id, mid, patch) { const m = memOf(id); const it = m.items.find((x) => x.id === mid)!; Object.assign(it, patch, { updated_at: nowIso(), ...(patch.confirmed ? { confirmed_by: NAME_OF[curUid()] ?? '林小舟' } : {}) }); return delay(it) },
+  async updateMemory(id, mid, patch) {
+    const item = memOf(id).items.find((x) => x.id === mid)!
+    const revised = patch.content !== undefined && patch.content !== item.content
+    const by = memoryActor()
+    const at = nowIso()
+    const confirmed = patch.confirmed ?? (revised ? false : undefined)
+    Object.assign(item, patch, { updated_at: at })
+    if (confirmed !== undefined) Object.assign(item, { confirmed, confirmed_by: confirmed ? by.user_name : null })
+    if (revised) {
+      item.version = (item.version ?? 1) + 1
+      item.updated_by = by
+      recordMemoryChange(id, item, 'update', by, at)
+    }
+    return delay(item)
+  },
   async confirmMemory(id, mid) { return mockV12.updateMemory(id, mid, { confirmed: true }) },
   async exportMemory(id) {
     const m = memOf(id)
     const md = `# POLYLOGUE\n\n## 已确认共识\n\n${m.items.filter((i) => i.confirmed !== false).map((i) => `- ${i.content}`).join('\n')}\n`
     return delay({ filename: 'POLYLOGUE.md', markdown: md })
   },
-  async forgetMemory(id, mid) { const m = memOf(id); m.items = m.items.filter((x) => x.id !== mid) },
+  async forgetMemory(id, mid) {
+    const m = memOf(id)
+    const item = m.items.find((x) => x.id === mid)
+    if (!item) return
+    m.items = m.items.filter((x) => x.id !== mid)
+    recordMemoryChange(id, item, 'delete', memoryActor())
+  },
 
   async agentPool() {
     const mine: PoolAgent[] = mockAgentsForLobby().map((a) => ({

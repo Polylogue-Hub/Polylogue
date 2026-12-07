@@ -29,6 +29,7 @@ import type {
   Extension,
   ExtensionImport,
   ExtensionScope,
+  MemoryChange,
   MemoryItem,
   MemoryKind,
   MemoryScope,
@@ -133,6 +134,7 @@ export interface V12Api {
   decideApproval(sessionId: string, approvalId: string, decision: ApprovalDecision, opts?: string | DecideApprovalOptions): Promise<ApprovalItem>
   /* 共享记忆 */
   memory(sessionId: string): Promise<SessionMemory>
+  memoryHistory(sessionId: string, memoryId?: string): Promise<{ changes: MemoryChange[] }>
   addMemory(sessionId: string, input: { content: string; kind: MemoryKind; scope: MemoryScope; expires_at?: string | null; confirmed?: boolean }): Promise<MemoryItem>
   updateMemory(sessionId: string, id: string, patch: { content?: string; pinned?: boolean; confirmed?: boolean }): Promise<MemoryItem>
   confirmMemory(sessionId: string, id: string): Promise<MemoryItem>
@@ -215,6 +217,10 @@ export const httpV12: V12Api = {
   }),
 
   memory: guard('共享记忆', (id) => req('GET', `/api/sessions/${enc(id)}/memory`)),
+  memoryHistory: guard('共享记忆变更记录', (id, mid) => {
+    const query = mid === undefined ? '' : '?memory_id=' + enc(mid)
+    return req('GET', `/api/sessions/${enc(id)}/memory/history${query}`)
+  }),
   addMemory: guard('共享记忆', (id, input) => req('POST', `/api/sessions/${enc(id)}/memory`, input)),
   updateMemory: guard('共享记忆', (id, mid, patch) => req('PATCH', `/api/sessions/${enc(id)}/memory/${enc(mid)}`, patch)),
   confirmMemory: guard('共享记忆', (id, mid) => req('POST', `/api/sessions/${enc(id)}/memory/${enc(mid)}/confirm`)),
