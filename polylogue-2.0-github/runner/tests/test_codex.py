@@ -14,6 +14,7 @@ from polylogue_runner.drivers.jsonrpc import frames, Writer
 from polylogue_runner.proc import launch, kill_tree
 from polylogue_runner.protocol import Buffer
 from tests.record_codex_fixture import clean_deltas, leak
+from tests.support import protocol
 
 
 class CodexTests(TestCase):
@@ -108,6 +109,9 @@ class CodexTests(TestCase):
         self.assertEqual({key: sent[2]["params"][key] for key in ("sandbox", "approvalPolicy", "ephemeral", "model")},
                          {"sandbox": "workspace-write", "approvalPolicy": "never", "ephemeral": True, "model": "model-x"})
         self.assertEqual(sent[3]["params"]["threadId"], "fixture-1")
+        self.assertNotIn("capabilities", sent[0]["params"])
+        self.assertNotIn("dynamicTools", sent[2]["params"])
+        self.assertEqual(sent[3]["params"]["input"][0]["text"], "Append a line")
 
         self.assertEqual((outcome.status, outcome.error), ("completed", None))
         self.assertIn("Runner fixture verified.", outcome.final_message)
@@ -131,6 +135,72 @@ class CodexTests(TestCase):
         # Streamed text adds up to the final value of each message; reasoning without a summary is not reported.
         self.assertEqual(sink.deltas, {(item["id"], "text"): item["text"] for item in messages})
         self.assertEqual([event["usage"]["input_tokens"] for event in sink.events if event["type"] == "usage"], [15657])
+
+    def run_tool_replay(self, process, callback):
+        sink = RecordingSink()
+        catalog = protocol("tools_response")
+        spec = RunSpec("arun_fixture", "Plan and remember the decision", None, "workspace_write", 60,
+                       tools=catalog["tools"], tools_hint=catalog["hint"], call_tool=callback)
+        with mock.patch("polylogue_runner.drivers.codex.launch", return_value=process):
+            outcome = CodexDriver().start(spec, Path.cwd(), sink).wait(10)
+        sent = list(frames(io.BytesIO(process.stdin.getvalue())))
+        return outcome, sent, sink, spec
+
+    def test_replays_recorded_dynamic_tool_calls(self):
+        process = ReplayProcess(Path(__file__).parent / "fixtures/codex-0.144.5-windows-tools.jsonl")
+        callback = mock.Mock(side_effect=[(True, {"items": ["决策"]}), (False, {"code": "limit"})])
+        outcome, sent, sink, spec = self.run_tool_replay(process, callback)
+        self.assertEqual(outcome.status, "completed", outcome)
+        self.assertEqual(sent[0]["params"]["capabilities"], {"experimentalApi": True})
+        self.assertEqual(sent[2]["params"]["dynamicTools"], [
+            dict(type="function", name=t["name"], description=t["description"], inputSchema=t["input_schema"])
+            for t in spec.tools
+        ])
+        self.assertEqual(sent[3]["params"]["input"][0]["text"], spec.prompt + "\n\n---\n" + spec.tools_hint)
+        self.assertEqual(callback.call_args_list, [
+            mock.call("memory_search", {"query": "base branch", "limit": 10}),
+            mock.call("memory_write", {"kind": "decision", "content": "Runner fixture: tools verified."}),
+        ])
+        self.assertEqual(sent[4:], [
+            {"id": 0, "result": {"success": True, "contentItems": [{"type": "inputText", "text": '{"items": ["决策"]}'}]}},
+            {"id": 1, "result": {"success": False, "contentItems": [{"type": "inputText", "text": '{"code": "limit"}'}]}},
+        ])
+        self.assertFalse([e for e in sink.events if e["type"] == "request.resolved"])
+        tools = [e["item"] for e in sink.events if e["type"] == "item.completed" and e["item"]["kind"] == "tool_call"]
+        self.assertEqual([item["title"] for item in tools], ["memory_search", "memory_write"])
+        self.assertTrue(all("text" not in item for item in tools))
+
+    def test_retries_thread_once_after_recorded_rejection(self):
+        fixtures = Path(__file__).parent / "fixtures"
+        with (fixtures / "codex-0.144.5-windows-tools-rejected.jsonl").open("rb") as stream:
+            rejection = list(frames(stream))
+        for retries_successfully in (True, False):
+            with self.subTest(retries_successfully=retries_successfully):
+                process = ReplayProcess(fixtures / "codex-0.144.5-windows-success.jsonl")
+                success = list(frames(process.stdout))
+                process.stdout.close()
+                # Only the rejection frames are recorded for this run. Reuse
+                # the successful thread/turn replies with their new client IDs.
+                rest = []
+                for frame in success[1:] if retries_successfully else [rejection[1]]:
+                    rest.append(dict(frame, id=frame["id"] + 1) if "id" in frame else frame)
+                process.stdout = io.BytesIO(b"".join(
+                    (json.dumps(frame) + "\n").encode("utf8") for frame in rejection + rest))
+                callback = mock.Mock()
+                outcome, sent, sink, spec = self.run_tool_replay(process, callback)
+                expected = ["initialize", "initialized", "thread/start", "thread/start"]
+                if retries_successfully:
+                    expected.append("turn/start")
+                    self.assertEqual(sent[4]["params"]["input"][0]["text"], spec.prompt)
+                self.assertEqual([frame["method"] for frame in sent], expected)
+                self.assertEqual(outcome.status, "completed" if retries_successfully else "failed")
+                self.assertIn("dynamicTools", sent[2]["params"])
+                self.assertNotIn("dynamicTools", sent[3]["params"])
+                warnings = [e["message"] for e in sink.events if e["type"] == "warning"
+                            and "Shared memory tools" in e["message"]]
+                self.assertEqual(len(warnings), 1)
+                self.assertIn("experimentalApi", warnings[0])
+                callback.assert_not_called()
 
     def test_recorder_cleans_paths_split_across_deltas(self):
         cwd = Path.cwd()

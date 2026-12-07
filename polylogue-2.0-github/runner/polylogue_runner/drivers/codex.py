@@ -6,7 +6,7 @@ import time
 
 from .. import __version__
 from ..proc import environment, executable, kill_tree, launch
-from .base import DriverInfo, DriverOutcome
+from .base import DriverInfo, DriverOutcome, tool_unavailable
 from .jsonrpc import frames, Writer
 
 
@@ -138,6 +138,18 @@ class CodexHandle:
         self.sink.emit("request.resolved", request=dict(id=str(ident), kind=method, summary=method,
                                                        decision="declined", reason="policy"))
 
+    def answer_tool(self, frame):
+        params = frame.get("params", {})
+        name, arguments = params.get("tool"), params.get("arguments")
+        if self.spec.call_tool is None:
+            ok, payload = tool_unavailable()
+        elif not isinstance(name, str) or not isinstance(arguments, dict):
+            ok, payload = False, dict(code="invalid_arguments", message="Invalid shared memory tool arguments")
+        else:
+            ok, payload = self.spec.call_tool(name, arguments)
+        item = dict(type="inputText", text=json.dumps(payload, ensure_ascii=False))
+        self.writer.send(dict(id=frame["id"], result=dict(contentItems=[item], success=ok)))
+
     def notification(self, method, params):
         if method == "turn/started":
             with self.lock:
@@ -182,25 +194,42 @@ class CodexHandle:
         outcome = None
         try:
             self.sink.emit("warning", message="Codex loads the device owner's user-level configuration.")
-            init = self.writer.request("initialize", dict(clientInfo=dict(name="polylogue-runner",
-                                       title="Polylogue Runner", version=__version__)))
+            tools_enabled = bool(self.spec.tools)
+            initialize = dict(clientInfo=dict(name="polylogue-runner", title="Polylogue Runner", version=__version__))
+            if tools_enabled:
+                initialize["capabilities"] = {"experimentalApi": True}
+            init = self.writer.request("initialize", initialize)
+            thread_options = dict(cwd=str(self.cwd), sandbox=self.sandbox, approvalPolicy="never", ephemeral=True)
+            if self.spec.model:
+                thread_options["model"] = self.spec.model
             thread = turn = None
             for frame in frames(self.process.stdout):
                 method, ident = frame.get("method"), frame.get("id")
-                if method and ident is not None:
+                if method == "item/tool/call" and ident is not None and tools_enabled:
+                    self.answer_tool(frame)
+                elif method and ident is not None:
                     self.answer(frame)
                 elif method:
                     outcome = self.notification(method, frame.get("params", {}))
                     if outcome:
                         break
                 elif "error" in frame:
+                    if thread is not None and ident == thread and tools_enabled:
+                        detail = error_message(frame["error"], "Codex rejected dynamic tools")
+                        self.sink.emit("warning", message=f"Shared memory tools are unavailable with this Codex: {detail}")
+                        tools_enabled = False
+                        thread = self.writer.request("thread/start", thread_options)
+                        continue
                     outcome = failure(frame["error"])
                     break
                 elif ident == init:
                     self.writer.send(dict(method="initialized"))
-                    options = dict(cwd=str(self.cwd), sandbox=self.sandbox, approvalPolicy="never", ephemeral=True)
-                    if self.spec.model:
-                        options["model"] = self.spec.model
+                    options = dict(thread_options)
+                    if tools_enabled:
+                        options["dynamicTools"] = [
+                            dict(type="function", name=tool["name"], description=tool["description"],
+                                 inputSchema=tool["input_schema"]) for tool in self.spec.tools
+                        ]
                     thread = self.writer.request("thread/start", options)
                 elif ident == thread:
                     response = frame["result"]
@@ -210,8 +239,11 @@ class CodexHandle:
                         outcome = failure("Codex sandbox did not match requested policy")
                         break
                     self.thread_id = response["thread"]["id"]
+                    prompt = self.spec.prompt
+                    if tools_enabled and self.spec.tools_hint:
+                        prompt += "\n\n---\n" + self.spec.tools_hint
                     turn = self.writer.request("turn/start", dict(threadId=self.thread_id,
-                                               input=[dict(type="text", text=self.spec.prompt, text_elements=[])]))
+                                               input=[dict(type="text", text=prompt, text_elements=[])]))
                 elif ident == turn:
                     # Interrupts are released only by turn/started.
                     continue
