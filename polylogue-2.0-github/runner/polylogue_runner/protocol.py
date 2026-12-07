@@ -79,7 +79,7 @@ class Buffer:
                         cut, moved = match.start(), True
         return self.clean(text[:cut]), text[cut:]
 
-    def clean(self, value):
+    def clean(self, value, *, keys=False):
         if isinstance(value, str):
             value = _URL_USERINFO.sub("://", value)
             if self.token:
@@ -89,9 +89,9 @@ class Buffer:
                 value = pattern.sub(lambda _: replacement, value)
             return value
         if isinstance(value, list):
-            return [self.clean(v) for v in value]
+            return [self.clean(v, keys=keys) for v in value]
         if isinstance(value, dict):
-            return {k: self.clean(v) for k, v in value.items()}
+            return {(self.clean(k) if keys else k): self.clean(v, keys=keys) for k, v in value.items()}
         return value
 
     def emit(self, type, **payload):

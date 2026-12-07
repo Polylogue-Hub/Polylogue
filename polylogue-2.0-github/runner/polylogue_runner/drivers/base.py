@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -19,6 +20,13 @@ class RunSpec:
     model: str | None
     mode: str
     timeout_s: int
+    tools: list[dict] = field(default_factory=list)
+    tools_hint: str = ""
+    call_tool: Callable[[str, dict], tuple[bool, dict]] | None = None
+
+
+def tool_unavailable():
+    return False, dict(code="unavailable", message="Shared memory is unavailable")
 
 
 @dataclass(frozen=True)
