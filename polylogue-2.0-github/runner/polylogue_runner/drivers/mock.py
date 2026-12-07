@@ -1,5 +1,6 @@
 import json
 import threading
+
 from .base import DriverInfo, DriverOutcome
 
 
@@ -34,8 +35,14 @@ class MockHandle:
     def execute(self, spec, cwd, sink):
         last = ""
         try:
-            steps = (json.loads(spec.prompt[5:])["steps"] if spec.prompt.startswith("mock:") else
-                     [dict(write="POLYLOGUE_MOCK.md", content=spec.prompt), dict(message=spec.prompt)])
+            task = spec.prompt
+            if task.startswith("开始前请先阅读 ") and "\n\n" in task:
+                task = task.split("\n\n", 1)[1]
+            if task.startswith("mock:"):
+                instruction, _ = json.JSONDecoder().raw_decode(task[5:].lstrip())
+                steps = instruction["steps"]
+            else:
+                steps = [dict(write="POLYLOGUE_MOCK.md", content=spec.prompt), dict(message=spec.prompt)]
             for i, step in enumerate(steps):
                 if self.stop.is_set():
                     break
