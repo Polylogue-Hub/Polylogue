@@ -76,7 +76,15 @@ def handoff(run):
 
 def view(run):
     """A run as members see it."""
-    return dict(public(run), handoff=handoff(run))
+    agent_fields = {key: run.get(key) for key in ("agent_id", "agent_name", "agent_role")}
+    return public(run) | agent_fields | {"handoff": handoff(run)}
+
+
+def instructed(run):
+    prompt = run["prompt"]
+    if not run.get("agent_name"):
+        return prompt
+    return f"{prompt}\n\n---\n你在这个任务里的角色：{run['agent_name']}\n分工说明：\n{run['agent_role']}"
 
 
 def room_runs(db, rid, limit):
@@ -111,10 +119,12 @@ def continuation(db, rid, ident, workspace):
     return previous
 
 
-def queued(db, room, user, runner, workspace, spec, instant, notices, previous=None):
+def queued(db, room, user, runner, workspace, spec, instant, notices, previous=None, *, agent=None):
     ident = new_id("arun")
     remote = workspace.get("remote") or {}
     run = dict(spec, id=ident, session_id=room["id"], created_by=user["id"], created_by_name=user["name"],
+               agent_id=agent["id"] if agent else None, agent_name=agent["name"] if agent else None,
+               agent_role=agent["role"] if agent else None,
                runner_id=runner["id"], runner_owner_id=runner["owner_id"], runner_name=runner["name"],
                workspace_id=workspace["id"], workspace_name=workspace["name"],
                remote_id=remote.get("id"), _remote=remote.get("name"),
@@ -173,8 +183,9 @@ def claim(db, runner, instant, notices):
                    _lease=dict(fencing_token=attempt, expires_at=(instant + timedelta(seconds=TTL)).isoformat()))
         event(db, run, instant, notices, "run.claimed", runner_name=runner["name"], attempt=attempt)
         save(db, run, notices)
-        fields = "id session_id driver model prompt workspace_id base_ref work_branch policy attempt".split()
+        fields = "id session_id driver model workspace_id base_ref work_branch policy attempt".split()
         job = {k: run[k] for k in fields}
+        job["prompt"] = instructed(run)
         # Only a Runner that negotiated "publish" reports a remote, so only it receives these.
         if run.get("remote_id") and run["policy"].get("mode") == "workspace_write":
             job["publish"] = {"remote": run["_remote"], "continue": bool(run.get("continue_from"))}

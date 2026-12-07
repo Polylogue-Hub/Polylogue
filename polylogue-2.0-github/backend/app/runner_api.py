@@ -281,6 +281,16 @@ def room_run(db, rid, ident):
 
 @runner_router.post(ROOM, status_code=201)
 async def create_run(rid: str, data: m.Create, request: Request, user=Depends(current_user)):
+    return enqueue_run(rid, data, request, user)
+
+
+@runner_router.post(ROOM_AGENTS + "/{aid}/runs", status_code=201)
+async def create_agent_run(rid: str, aid: str, data: m.RunnerAgentRun, request: Request,
+                           user=Depends(current_user)):
+    return enqueue_run(rid, data, request, user, aid)
+
+
+def enqueue_run(rid, data, request, user, aid=None):
     from .merge_verify import MergeBlocked, normalize_branch_ref
     from .workbench_api import require_active
     db, notices, instant = request.app.state.db, [], now()
@@ -291,6 +301,12 @@ async def create_run(rid: str, data: m.Create, request: Request, user=Depends(cu
             for run in runs:
                 if run["created_by"] == user["id"] and run["client_id"] == data.client_id:
                     return s.view(run)
+        agent = owned_agent(db, rid, aid, user) if aid is not None else None
+        if agent is not None:
+            data = m.Create(
+                **data.model_dump(),
+                **{key: agent[key] for key in ("runner_id", "workspace_id", "driver", "model")},
+            )
         runner = db.get(s.RUNNERS, data.runner_id)
         require_can(user, "agent_run.create", room=room, runner=runner)
         if not s.online(runner, instant):
@@ -316,7 +332,7 @@ async def create_run(rid: str, data: m.Create, request: Request, user=Depends(cu
             raise ApiError(409, "too_many_runs", "Room already has three active runs")
         spec = dict(driver=data.driver, model=data.model, prompt=data.prompt, base_ref=branch,
                     policy=dict(mode=data.mode, timeout_s=data.timeout_s), client_id=data.client_id)
-        run = s.queued(db, room, user, runner, workspace, spec, instant, notices, previous)
+        run = s.queued(db, room, user, runner, workspace, spec, instant, notices, previous, agent=agent)
         audit(db, user, "agent_run.create", "agent_run", run["id"])
     publish(request, notices)
     request.app.state.runner_hub.wake(data.runner_id)

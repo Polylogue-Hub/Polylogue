@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 Short = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 Count = Annotated[int, Field(ge=0)]
+RunPrompt = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=15000)]
 
 
 class Wire(BaseModel):
@@ -179,7 +180,7 @@ class Create(Wire):
     workspace_id: Short
     driver: Short
     model: Short | None = None
-    prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=15000)]
+    prompt: RunPrompt
     base_ref: Short | None = None
     mode: Literal["workspace_write", "read_only"] = "workspace_write"
     timeout_s: int = Field(default=1800, ge=60, le=7200)
@@ -202,3 +203,9 @@ class RunnerAgent(Wire):
         if not re.fullmatch(r"[^\s@]{1,16}", name):
             raise ValueError("Expected 1–16 characters, without whitespace or @")
         return name
+
+
+class RunnerAgentRun(Wire):
+    prompt: RunPrompt
+    continue_from: Short | None = None
+    client_id: Short | None = None
