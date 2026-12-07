@@ -882,7 +882,8 @@ export interface Runner {
   online: boolean
   revoked_at: string | null
   drivers: { name: string; available: boolean; version: string | null }[]
-  workspaces: { id: string; name: string; default_branch: string }[]
+  /** remote 只有支持推送的 Runner 才上报；id 相同表示是同一个仓库的克隆。 */
+  workspaces: { id: string; name: string; default_branch: string; remote?: { name: string; id: string } | null }[]
 }
 
 export interface RunInput {
@@ -895,6 +896,8 @@ export interface RunInput {
   mode?: 'read_only' | 'workspace_write'
   timeout_s?: number
   client_id?: string
+  /** 接着这次运行继续做：沿用它的任务分支。 */
+  continue_from?: string
 }
 
 export interface AgentRun {
@@ -908,13 +911,21 @@ export interface AgentRun {
   prompt: string
   driver: string
   work_branch: string
+  base_ref?: string
+  /** 任务链第一次运行的 id；同一任务的运行共用一条分支。 */
+  task_id?: string
+  continue_from?: string | null
+  remote_id?: string | null
+  /** 分支已推送到远端后才有：交接文档路径、拉取命令、开 PR 的链接（仅 GitHub）。 */
+  handoff?: { path: string | null; pull_command: string; compare_url: string | null } | null
   status: 'queued' | 'claimed' | 'running' | 'succeeded' | 'cancelled' | 'failed'
   last_seq: number
   events_truncated: boolean
   cancel_requested_at: string | null
   error: { code: string; message: string } | null
   result: { base_sha: string; head_sha: string; work_branch: string; commits: number; no_changes: boolean
-    files_changed: number; additions: number; deletions: number; diff_preview: string; final_message: string } | null
+    files_changed: number; additions: number; deletions: number; diff_preview: string; final_message: string
+    pushed?: boolean; remote?: string | null; handoff_path?: string | null } | null
 }
 
 export interface AgentRunItem {
