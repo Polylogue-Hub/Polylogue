@@ -1,5 +1,6 @@
 import { AgentRunPanel } from '../components/AgentRunPanel'
 import { RunnerAgents } from '../components/RunnerAgents'
+import { RunCard } from '../components/RunCard'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
@@ -8,6 +9,7 @@ import {
   USE_MOCK,
   ws,
   type Agent,
+  type AgentRun,
   type ApprovalMode,
   type BranchStatus,
   type Session,
@@ -79,6 +81,8 @@ function Workbench({ id }: { id: string }) {
   const [attached, setAttached] = useState<string[]>([])
   const [preview, setPreview] = useState<string | null>(null)
   const [relay, setRelay] = useState<Task | null>(null)
+  const [continuedRun, setContinuedRun] = useState<{ run: AgentRun } | null>(null)
+  const [focusRun, setFocusRun] = useState<{ id: string } | null>(null)
   const [editing, setEditing] = useState<Agent | 'new' | null>(null)
   const [adding, setAdding] = useState(false)
   const [newBranchOpen, setNewBranchOpen] = useState(false)
@@ -115,7 +119,7 @@ function Workbench({ id }: { id: string }) {
   }, [id, subscribeUserEvents, b.apply])
 
   const onScroll = () => { const el = stageRef.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140 }
-  useLayoutEffect(() => { const el = stageRef.current; if (el && stick.current) el.scrollTop = el.scrollHeight }, [b.posts, b.tasks, b.approvals, outbox.items.length])
+  useLayoutEffect(() => { const el = stageRef.current; if (el && stick.current) el.scrollTop = el.scrollHeight }, [b.posts, b.agentRuns, b.tasks, b.approvals, outbox.items.length])
 
   const { taskById, tasksByPost, dependentTasks } = useMemo(() => {
     const taskById = new Map(b.tasks.map((task) => [task.id, task]))
@@ -171,6 +175,11 @@ function Workbench({ id }: { id: string }) {
   const visiblePosts = activeBranchId && b.branches.length > 1
     ? b.posts.filter((p) => !p.branch_id || p.branch_id === activeBranchId)
     : b.posts
+  const timeline = [
+    ...visiblePosts.map(post => ({ kind: 'post' as const, at: post.created_at, post })),
+    ...b.agentRuns.map(run => ({ kind: 'run' as const, at: run.created_at, run })),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  const runnerAgents = b.runnerAgents.filter(a => roomMemberIds.includes(a.owner_id))
 
   const cost = s.cost_cny ?? 0
   const budget = s.budget_cny
@@ -462,7 +471,7 @@ function Workbench({ id }: { id: string }) {
                 )
               })}
 
-              {!visiblePosts.length ? (
+              {!timeline.length ? (
                 <div className="bench-empty">
                   <h3>协作工作台已就绪</h3>
                   <p>使用下方发言框 <b>@ 提及成员或 Agent</b>，推进当前任务分支。合并前可执行真实合并验证、检查接口意图冲突并请队友验收。</p>
@@ -473,11 +482,19 @@ function Workbench({ id }: { id: string }) {
                   </div>
                 </div>
               ) : (
-                visiblePosts.map((p) => (
+                timeline.map(entry => entry.kind === 'run' ? (
+                  <RunCard key={entry.run.id} run={entry.run} userId={myId} ownerId={s.owner_id}
+                    onOpen={() => {
+                      if (window.innerWidth <= 1024) setLeftOpen(false)
+                      setFocusRun({ id: entry.run.id }); setTab('runs'); setRightOpen(true)
+                    }}
+                    onContinue={() => setContinuedRun({ run: entry.run })}
+                    onUpdate={agent_run => apply({ type: 'agent_run', agent_run })} />
+                ) : (
                   <Thread
-                    key={p.id}
-                    post={p}
-                    tasks={tasksByPost.get(p.id) ?? []}
+                    key={entry.post.id}
+                    post={entry.post}
+                    tasks={tasksByPost.get(entry.post.id) ?? []}
                     dependentTasks={dependentTasks}
                     session={s}
                     myId={myId}
@@ -530,6 +547,11 @@ function Workbench({ id }: { id: string }) {
             sessionId={s.id}
             branchId={activeBranchId}
             agents={s.agents}
+            runnerAgents={runnerAgents}
+            refreshRunnerAgents={refreshRunnerAgents}
+            continuedRun={continuedRun}
+            onClearContinuedRun={() => setContinuedRun(null)}
+            onRun={agent_run => { stick.current = true; apply({ type: 'agent_run', agent_run }) }}
             files={b.files}
             team
             disabled={b.conn.status === 'closed' && outbox.online}
@@ -562,10 +584,10 @@ function Workbench({ id }: { id: string }) {
 
             <div className="wb-right-body">
               {tab === 'runs' && <div className="dpane-col">
-                <RunnerAgents key={s.id} roomId={s.id} userId={myId} refresh={refreshRunnerAgents}
-                  agents={b.runnerAgents.filter(a => s.members.some(m => m.user_id === a.owner_id))} />
-                <AgentRunPanel key={s.id} room={s} userId={myId} runs={b.agentRuns}
-                  version={b.snapshotVersion} subscribe={b.subscribeRuns} />
+                <RunnerAgents roomId={s.id} userId={myId} refresh={refreshRunnerAgents}
+                  agents={runnerAgents} />
+                <AgentRunPanel room={s} userId={myId} runs={b.agentRuns}
+                  version={b.snapshotVersion} subscribe={b.subscribeRuns} focusRun={focusRun} />
               </div>}
               {tab === 'worktree' && (
                 <WorktreePanel

@@ -146,7 +146,11 @@ function reducer(s: Bench, e: SessionEvent | { type: 'reset' }): Bench {
         memory: e.memory ?? null,
       }
     case 'runner_agents': return { ...s, runnerAgents: e.runner_agents }
-    case 'agent_run': return { ...s, agentRuns: upsert(s.agentRuns, e.agent_run) }
+    case 'agent_run': {
+      const existing = s.agentRuns.find(run => run.id === e.agent_run.id)
+      if (existing && existing.last_seq > e.agent_run.last_seq) return s
+      return { ...s, agentRuns: upsert(s.agentRuns, e.agent_run) }
+    }
     case 'session': return { ...s, session: e.session }
     case 'post': return { ...s, posts: upsert(s.posts, e.post) }
     case 'task': return { ...s, tasks: upsert(s.tasks, e.task) }

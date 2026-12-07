@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
-import { ws, type AttachmentRoute, type Flow, type SessionAgent, type SessionFile, type Task } from '../api'
+import { runnerApi, ws, type AgentRun, type RunnerAgent, type AttachmentRoute, type Flow, type SessionAgent, type SessionFile, type Task } from '../api'
 import { ACCEPT, fileBlockReason } from '../api/fileKinds'
 import { MODE_FIT } from '../labels'
 import { useSession } from '../state/session'
@@ -35,6 +35,11 @@ interface Props {
   sessionId: string
   branchId?: string | null
   agents: SessionAgent[]
+  runnerAgents: RunnerAgent[]
+  refreshRunnerAgents(): Promise<RunnerAgent[]>
+  continuedRun: { run: AgentRun } | null
+  onClearContinuedRun(): void
+  onRun(run: AgentRun): void
   files: SessionFile[]
   team: boolean
   disabled?: boolean
@@ -51,6 +56,7 @@ interface Props {
 export function WorkComposer({
   sessionId, branchId, agents, files, team, disabled, budgetExceeded,
   attached, setAttached, relay, relayAgentName, onClearRelay, onSent, autoReply,
+  runnerAgents, refreshRunnerAgents, continuedRun, onClearContinuedRun, onRun,
 }: Props) {
   const { user } = useSession()
   const toast = useToast()
@@ -79,6 +85,9 @@ export function WorkComposer({
   const [shareUploads, setShareUploads] = useState(true)
   const [drag, setDrag] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [runnerId, setRunnerId] = useState('')
+  const sending = useRef(false)
+  const requestId = useRef<{ key: string; id: string } | null>(null)
   const [query, setQuery] = useState<string | null>(null)
   const [idx, setIdx] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
@@ -100,7 +109,39 @@ export function WorkComposer({
     ref.current?.focus()
   }, [relay?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const list = query == null ? [] : active.filter((a) => a.name.toLowerCase().includes(query.toLowerCase()))
+  useEffect(() => {
+    if (!continuedRun) return
+    let current = true
+    setRunnerId('')
+    setQuery(null)
+    ref.current?.focus()
+    refreshRunnerAgents().then(items => {
+      if (!current) return
+      const remote = continuedRun.run.remote_id
+      const candidates = items.filter(a => a.owner_id === user?.id && a.online && remote && a.remote_id === remote)
+      if (candidates.length === 1) setRunnerId(id => id || candidates[0].id)
+    }).catch(err => { if (current) toast((err as Error).message) })
+    return () => { current = false }
+  }, [continuedRun, refreshRunnerAgents, user?.id, toast])
+
+  const source = continuedRun?.run
+  const choices = runnerAgents.filter(a => a.owner_id === user?.id &&
+    (!source || (source.remote_id && a.remote_id === source.remote_id)))
+  const selectedRunner = choices.find(a => a.id === runnerId)
+  const runMode = Boolean(runnerId || source)
+  const prompt = selectedRunner ? removeRunnerMention(text, selectedRunner.name) : text
+  const runKey = JSON.stringify([runnerId, source?.id, prompt])
+  useEffect(() => {
+    if (requestId.current?.key !== runKey) requestId.current = null
+  }, [runKey])
+
+  const refresh = () => { void refreshRunnerAgents().catch(() => {}) }
+  const matches = (name: string) => name.toLowerCase().includes(query?.toLowerCase() ?? '')
+  const list = query == null ? [] : [
+    ...choices.filter(a => matches(a.name)).map(agent => ({ kind: 'runner' as const, agent, enabled: agent.online })),
+    ...(runMode ? [] : active.filter(a => matches(a.name)))
+      .map(agent => ({ kind: 'model' as const, agent, enabled: true })),
+  ]
   const fileOf = (id: string) => files.find((f) => f.id === id)
   const routeFor = (id: string) => (routes[id] ?? targets).filter((t) => targets.includes(t))
 
@@ -108,13 +149,22 @@ export function WorkComposer({
     setText(v)
     const el = ref.current
     if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 160)}px` }
-    const m = v.match(/@([^@\s]{0,16})$/)
+    const m = v.match(/@([^@\s]{0,16})$/u)
+    if (m && query == null) refresh()
     setQuery(m ? m[1] : null)
     setIdx(0)
   }
 
+  function chooseRunner(agent: RunnerAgent, fromMention = false) {
+    if (sending.current || !agent.online) return
+    if (fromMention) setText(value => value.replace(/@([^@\s]{0,16})$/u, () => '@' + agent.name + ' '))
+    setRunnerId(current => !fromMention && current === agent.id ? '' : agent.id)
+    setQuery(null)
+    ref.current?.focus()
+  }
+
   function mention(a: SessionAgent) {
-    setText((t) => t.replace(/@([^@\s]{0,16})$/, `@${a.name} `))
+    setText((t) => t.replace(/@([^@\s]{0,16})$/u, `@${a.name} `))
     setTargets((t) => (t.includes(a.agent_id) ? t : [...t, a.agent_id]))
     setQuery(null)
     ref.current?.focus()
@@ -129,7 +179,7 @@ export function WorkComposer({
   }
 
   async function upload(fileList: File[]) {
-    if (!fileList.length) return
+    if (!fileList.length || runMode) return
     for (const file of fileList) {
       ws.uploadFile(sessionId, file, { shared: team ? shareUploads : true })
         .then((f) => setAttached((current) => [...current, f.id]))
@@ -145,6 +195,7 @@ export function WorkComposer({
   }
 
   function onPaste(e: ClipboardEvent) {
+    if (runMode) return
     const imgs = [...e.clipboardData.files]
     if (!imgs.length) return
     e.preventDefault()
@@ -160,10 +211,36 @@ export function WorkComposer({
 
   const need = MIN[flow]
   const free = flow === 'direct' && !targets.length
-  const blockedByBudget = Boolean(budgetExceeded && targets.length > 0)
-  const canSend = !disabled && !busy && !blockedByBudget && targets.length >= need && Boolean(text.trim() || attached.length || relay)
+  const blockedByBudget = Boolean(!runMode && budgetExceeded && targets.length > 0)
+  const canSend = !disabled && !busy && (runMode
+    ? Boolean(selectedRunner?.online && prompt.trim())
+    : !blockedByBudget && targets.length >= need && Boolean(text.trim() || attached.length || relay))
 
   async function send() {
+    if (sending.current) return
+    if (runMode) {
+      if (!canSend || !selectedRunner || !user) return
+      if (requestId.current?.key !== runKey) requestId.current = { key: runKey, id: crypto.randomUUID() }
+      sending.current = true
+      setBusy(true)
+      try {
+        const run = await runnerApi.runAgent(sessionId, selectedRunner.id, {
+          prompt, continue_from: source?.id, client_id: requestId.current.id,
+        })
+        requestId.current = null
+        setText('')
+        setQuery(null)
+        setRunnerId('')
+        setAttached([])
+        setRoutes({})
+        onClearRelay()
+        onClearContinuedRun()
+        if (ref.current) ref.current.style.height = 'auto'
+        onRun(run)
+      } catch (err) { toast((err as Error).message) }
+      finally { sending.current = false; setBusy(false) }
+      return
+    }
     if (blockedByBudget) {
       toast('本房间花费已达预算上限，请房主提高预算后再调用 Agent')
       return
@@ -174,6 +251,7 @@ export function WorkComposer({
     }
     const attachments: AttachmentRoute[] = attached.filter((id) => fileOf(id)).map((id) => ({ file_id: id, agent_ids: routeFor(id) }))
       .filter((r) => free || r.agent_ids.length)
+    sending.current = true
     setBusy(true)
     try {
       if (!user) return
@@ -193,28 +271,46 @@ export function WorkComposer({
       onSent?.()
       if (res.status === 'queued') toast('当前离线，消息已存入发件箱，联网后将自动补发')
       else if (res.status === 'failed' && res.error) toast(res.error)
-    } finally { setBusy(false) }
+    } finally { sending.current = false; setBusy(false) }
   }
 
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Enter' && (e.repeat || sending.current)) { e.preventDefault(); return }
     if (list.length) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setIdx((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length); return }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); mention(list[idx]); return }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const direction = e.key === 'ArrowDown' ? 1 : -1
+        for (let offset = 1; offset <= list.length; offset++) {
+          const next = (idx + direction * offset + list.length) % list.length
+          if (list[next].enabled) { setIdx(next); break }
+        }
+        return
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const item = list[idx]?.enabled ? list[idx] : list.find(a => a.enabled)
+        if (item) {
+          e.preventDefault()
+          if (item.kind === 'runner') chooseRunner(item.agent, true)
+          else mention(item.agent)
+        } else if (e.key === 'Enter') e.preventDefault()
+        return
+      }
       if (e.key === 'Escape') { setQuery(null); return }
     }
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !e.shiftKey) && !e.nativeEvent.isComposing) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
       e.preventDefault()
-      send()
+      void send()
     }
   }
 
   return (
     <div className={`wcomposer ${drag ? 'drag' : ''}`}
-      onDragEnter={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrag(true) } }}
+      onDragEnter={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!runMode) setDrag(true) } }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrag(false) }}
       onDrop={onDrop}>
-      {drag && <div className="drop-hint"><Icon name="upload" size={20} />松开上传到共享文件区</div>}
+      {drag && !runMode && <div className="drop-hint"><Icon name="upload" size={20} />松开上传到共享文件区</div>}
 
       {blockedByBudget && (
         <div className="budget-banner">
@@ -224,18 +320,35 @@ export function WorkComposer({
 
       {list.length > 0 && (
         <div className="mention-pop" role="listbox" aria-label="点名 Agent">
-          {list.map((a, i) => (
-            <button key={a.agent_id} role="option" aria-selected={i === idx} className={i === idx ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); mention(a) }}>
-              <Avatar name={a.name} short={a.short} color={a.color} kind="ai" size="sm" />
-              <span>{a.name}</span>
-              <span className="faint" style={{ marginLeft: 'auto', fontSize: 11 }}>{a.owner_name}</span>
+          {list.map((item, i) => {
+            if (item.kind === 'runner') return (
+              <button type="button" key={item.agent.id} role="option" aria-selected={i === idx}
+                className={i === idx ? 'on' : ''} disabled={!item.enabled || busy}
+                onMouseDown={e => e.preventDefault()} onClick={() => chooseRunner(item.agent, true)}>
+                <span>{item.agent.name}</span>
+                <span className="faint">Runner · {item.agent.runner_name ?? '设备不可用'}{item.enabled ? '' : ' · 离线'}</span>
+              </button>
+            )
+            const a = item.agent
+            return (
+              <button type="button" key={a.agent_id} role="option" aria-selected={i === idx} className={i === idx ? 'on' : ''} disabled={busy} onMouseDown={e => e.preventDefault()} onClick={() => mention(a)}>
+                <Avatar name={a.name} short={a.short} color={a.color} kind="ai" size="sm" />
+                <span>{a.name}</span>
+                <span className="faint" style={{ marginLeft: 'auto', fontSize: 11 }}>{a.owner_name}</span>
             </button>
-          ))}
+            )
+          })}
         </div>
       )}
 
       <div className="wc-box">
-        {relay && (
+        {source && <div className="wc-relay">
+          <Icon name="relay" size={13} />
+          <span>接着任务 <b>{source.work_branch.split('/').at(-1)}</b>（上一步：{source.agent_name ?? '直接下发'} · {source.created_by_name}）</span>
+          <button type="button" className="icon-btn xs" disabled={busy} aria-label="取消接手"
+            onClick={() => { setRunnerId(''); onClearContinuedRun() }}><Icon name="x" size={13} /></button>
+        </div>}
+        {relay && !runMode && (
           <div className="wc-relay">
             <Icon name="relay" size={13} />
             <span>接力 <b>{relayAgentName}</b> 的输出，交给下方选中的 Agent 继续</span>
@@ -243,7 +356,7 @@ export function WorkComposer({
           </div>
         )}
 
-        {attached.length > 0 && (
+        {!runMode && attached.length > 0 && (
           <div className="wc-atts">
             {attached.map((id) => {
               const f = fileOf(id)
@@ -287,6 +400,8 @@ export function WorkComposer({
           rows={2}
           value={text}
           disabled={disabled}
+          readOnly={runMode && busy}
+          onFocus={() => { if (!source) refresh() }}
           aria-label="协作发言"
           placeholder={relay ? '补充接力要求，例如：按审查建议修复失败用例并补充单测' : '发言… 使用 @ 提及 Agent，拖入或粘贴附件，Enter / ⌘↵ 发送'}
           onChange={(e) => onChange(e.target.value)}
@@ -298,7 +413,7 @@ export function WorkComposer({
           <div className="wc-tools-scroll">
             <div className="modes-seg" role="group" aria-label="协作模式">
               {(['pipe', 'cross', 'direct'] as Flow[]).map((f) => (
-                <button key={f} className={flow === f ? 'on' : ''} onClick={() => {
+                <button key={f} className={flow === f ? 'on' : ''} disabled={runMode || busy} onClick={() => {
                   setFlow(f)
                   if (f !== 'direct' && targets.length < MIN[f]) setTargets(active.map((a) => a.agent_id))
                 }}>{FLOW_NAME[f]}</button>
@@ -306,11 +421,16 @@ export function WorkComposer({
             </div>
 
             <div className="wc-chips">
+              {choices.map(agent => <button type="button" className={'tchip' + (runnerId === agent.id ? ' on' : '')}
+                key={agent.id} aria-pressed={runnerId === agent.id} disabled={!agent.online || busy}
+                onClick={() => chooseRunner(agent)} title={agent.runner_name ?? '设备不可用'}>
+                @{agent.name} · Runner{agent.runner_name ? ' · ' + agent.runner_name : ''}{agent.online ? '' : ' · 离线'}
+              </button>)}
               {agents.map((a) => {
                 const on = targets.includes(a.agent_id)
                 const order = flow !== 'direct' && on ? targets.indexOf(a.agent_id) + 1 : null
                 return (
-                  <button key={a.agent_id} className={`tchip ${on ? 'on' : ''}`} aria-pressed={on} disabled={a.state !== 'active'}
+                  <button key={a.agent_id} className={`tchip ${on ? 'on' : ''}`} aria-pressed={on} disabled={runMode || busy || a.state !== 'active'}
                     style={{ ['--seat' as string]: a.color }} onClick={() => toggleTarget(a.agent_id)}
                     title={`${a.owner_name} 的 Agent · 扣 ${a.owner_name} 额度`}>
                     {order && <em>{order}</em>}
@@ -322,7 +442,7 @@ export function WorkComposer({
           </div>
 
           <div className="wc-send-bar">
-            <button className="tchip ghost wc-clip-btn" onClick={() => pick.current?.click()} title="上传附件" aria-label="上传附件">
+            <button className="tchip ghost wc-clip-btn" disabled={runMode || busy} onClick={() => pick.current?.click()} title="上传附件" aria-label="上传附件">
               <Icon name="clip" size={12} /><span className="wc-clip-lbl">附件</span>
             </button>
             <input ref={pick} type="file" multiple accept={ACCEPT} hidden onChange={(e) => { upload([...(e.target.files ?? [])]); e.target.value = '' }} />
@@ -335,16 +455,35 @@ export function WorkComposer({
       </div>
 
       <div className={`wc-hint ${blocked.length > 0 ? 'has-warn' : ''}`}>
-        {blocked.length > 0 ? (
+        {runMode ? (
+          <span>{selectedRunner?.online
+            ? '将在 ' + selectedRunner.runner_name + ' 的 ' + selectedRunner.workspace_name + ' 工作区运行。'
+            : '请选择一名在线的 Runner Agent。'}
+            {runnerId && !selectedRunner?.online && <button type="button" className="btn btn-quiet sm" disabled={busy}
+              onClick={() => setRunnerId('')}>取消选择</button>}
+          </span>
+        ) : blocked.length > 0 ? (
           <span className="warn"><Icon name="warn" size={12} />{blocked.map((b) => `${b.a.name}：「${b.f.name}」${b.why}`).join('；')}</span>
         ) : (
           <span>{free ? (autoReply ? '未指定 Agent 时将由协调者自动分派。' : FLOW_HINT.direct) : FLOW_HINT[flow]}</span>
         )}
         <label className="share-toggle">
-          <input type="checkbox" checked={shareUploads} onChange={(e) => setShareUploads(e.target.checked)} />
+          <input type="checkbox" checked={shareUploads} disabled={runMode || busy} onChange={(e) => setShareUploads(e.target.checked)} />
           附件共享给房间成员
         </label>
       </div>
     </div>
   )
+}
+
+function removeRunnerMention(text: string, name: string) {
+  const mention = '@' + name
+  let start = text.indexOf(mention)
+  while (start !== -1) {
+    const end = start + mention.length
+    if (end === text.length) return text.slice(0, start)
+    if (/\s/.test(text[end])) return text.slice(0, start) + text.slice(end + 1)
+    start = text.indexOf(mention, end)
+  }
+  return text
 }
