@@ -1092,7 +1092,7 @@ svg.i { flex: none; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-
   /* 4 项底部导航 */
   .bnav {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     position: fixed;
     left: 0; right: 0; bottom: 0;
     z-index: 50;

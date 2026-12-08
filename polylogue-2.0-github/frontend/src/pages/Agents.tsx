@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ws, type Agent, type PoolAgent } from '../api'
 import { MODALITY_NAME } from '../api/fileKinds'
-import { BUILTIN_ROLES, listCustomRoles, type RolePreset } from '../api/rolePresets'
 import { v12 } from '../api/v12client'
 import { AgentForm, HEALTH } from '../components/AgentForm'
 import { Avatar } from '../components/Avatar'
@@ -13,7 +12,7 @@ import { useWorkspace } from '../state/workspace'
 
 const CHANNEL = { official: '官方 API', compatible: '兼容地址', apikey_fan: '中转站 APIKEY.FAN', cli: '联通节点' } as const
 
-/** 团队 Agent 池：来源、健康度、归属人与扣费归属、额度进度、角色预设 */
+/** 团队 Agent 池：来源、健康度、归属人与扣费归属、额度进度 */
 export function AgentsPage() {
   const { agents, presets, refreshAgents } = useWorkspace()
   const { user } = useSession()
@@ -22,7 +21,6 @@ export function AgentsPage() {
   const [filter, setFilter] = useState<'all' | 'mine' | 'shared'>('all')
   const [editing, setEditing] = useState<Agent | 'new' | null>(null)
   const [testing, setTesting] = useState<string | null>(null)
-  const [customRoles, setCustomRoles] = useState<RolePreset[]>([])
 
   const loadPool = () => {
     v12.agentPool()
@@ -40,7 +38,6 @@ export function AgentsPage() {
   }
 
   useEffect(() => { loadPool() }, [agents]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { listCustomRoles().then(setCustomRoles).catch(() => {}) }, [])
 
   const shown = pool.filter((a) => filter === 'all' || (filter === 'mine' ? a.mine : !a.mine))
   const mineCount = pool.filter((a) => a.mine).length
@@ -183,27 +180,6 @@ export function AgentsPage() {
               <p className="faint">点击右上角「接入 Agent」，填写模型与密钥后即可带入协作房间。</p>
             </div>
           )}
-        </div>
-
-        <div className="card panel-card" style={{ marginTop: 18 }}>
-          <div className="row" style={{ marginBottom: 8 }}>
-            <h2 className="card-h">开发角色预设</h2>
-            <span className="faint" style={{ fontSize: 12 }}>在 Agent 配置中可一键套用系统提示词与协作职责</span>
-          </div>
-          <table className="roletbl">
-            <thead>
-              <tr><th>角色</th><th>说明 / 系统提示</th><th>来源</th></tr>
-            </thead>
-            <tbody>
-              {[...BUILTIN_ROLES.slice(0, 6), ...customRoles].map((r) => (
-                <tr key={r.id}>
-                  <td><b>{r.name}</b></td>
-                  <td className="faint">{r.prompt}</td>
-                  <td><span className={`badge ${r.builtin ? 'b-info' : 'b-pri'}`}>{r.builtin ? '内置' : '自定义'}</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </div>
       </div>
 

@@ -168,7 +168,7 @@ export function NotificationsPage() {
               <p className="muted" style={{ fontSize: 12.5 }}>{n.body}</p>
               {n.sessionId && (
                 <div className="row">
-                  <Link className="btn btn-quiet sm" to={n.kind === 'review_stale' ? '/reviews' : `/s/${n.sessionId}`}>
+                  <Link className="btn btn-quiet sm" to={`/s/${n.sessionId}`}>
                     前往查看 →
                   </Link>
                 </div>

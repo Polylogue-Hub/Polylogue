@@ -39,44 +39,6 @@ export const POLLY_KB: KbEntry[] = [
     route: '/admin/invites',
   },
   {
-    id: 'merge',
-    title: '什么是「真实合并验证」？',
-    keys: ['合并', '验证', '测试', 'merge', '主分支', 'worktree', '工作树', '候选', 'sha', '回执', '发布'],
-    answer: '房间配置了服务器端仓库与测试命令后，点「验证」会在临时工作副本里把任务分支合并到最新主分支、在隔离容器里跑测试，并记录 base / head / 候选提交三个编号。批准的是这一次测试记录：发布时用 git update-ref 事务核对主分支和任务分支都没变才推进，任一变化返回「需要重新验证」；同一测试记录重复发布只返回「已合并」。没配置仓库的旧房间标注为「手工登记」。',
-    source: '工作台 › 右栏 › 工作树；方案 4.2.1（测过的提交 = 合入的提交）',
-    route: '/reviews',
-  },
-  {
-    id: 'queue',
-    title: '合并队列的批量与二分是什么？',
-    keys: ['队列', '批量', '二分', 'bisect', 'batch', '坏提交'],
-    answer: '2.2 规划：多个通过审阅的分支合成一批只跑一次测试；失败时自动二分定位肇事分支，测试次数从 N 降到约 1 + log₂N，只退回坏分支。当前可在「Agent 地图 › 合并队列」预览待验证分支与批次计划。',
-    source: 'Agent 地图 › 合并队列；docs/roadmap-v2.2.md 模块 3',
-    route: '/agent-map',
-  },
-  {
-    id: 'intent',
-    title: '意图声明（uses / changes）怎么用？',
-    keys: ['意图', '声明', 'uses', 'changes', '接口', 'openapi', '冲突', '组合', '四组合'],
-    answer: '每个工作树可声明「依赖的接口行为（uses）」和「要改变的接口行为（changes）」，第一版识别 OpenAPI 的路径、字段与枚举值，也可以由前后两版 openapi.json 自动算出 changes。某任务的 changes 命中另一任务的 uses 时，两张卡互相提醒，可对这一对跑「原版 / 仅 A / 仅 B / A+B」四组合验证。声明只是提前提醒，能否合并以真实测试为准。',
-    source: '工作台 › 工作树 › 意图声明；方案 4.1',
-  },
-  {
-    id: 'private-verify',
-    title: '「借出一次验收能力」是什么？',
-    keys: ['借出', '验收', '私有', '私有验证', '节点', '主人', '批准', '离线'],
-    answer: '可以请某位成员用他设备上的私有测试/环境帮你验收一次：他在手机或电脑上批准后，由他的联通节点在隔离容器里执行，只回传结论与证据，不暴露他的代码或密钥。对方不在线时状态为「等待主人上线」；候选提交变化、过期或被撤回都会使这次授权失效。',
-    source: '工作台 › 私有验证面板；方案 4.3.1',
-  },
-  {
-    id: 'stale',
-    title: '审阅结论为什么会「过期」？',
-    keys: ['结论', '过期', '审阅', '复核', 'review', 'stale', '重新确认'],
-    answer: '每条审阅结论都绑定验证时的提交与涉及的文件/接口。后续提交改到了这些文件或接口时，结论自动标为「需复核」并通知你，可在「审阅」页重新确认（绑定新的提交编号）。',
-    source: '审阅页；方案 4.4',
-    route: '/reviews',
-  },
-  {
     id: 'pwa',
     title: '怎么安装到手机桌面（PWA）？',
     keys: ['pwa', '安装', '桌面', '手机', '主屏幕', 'ios', 'android', '离线', '推送', '通知'],
@@ -104,17 +66,9 @@ export const POLLY_KB: KbEntry[] = [
     id: 'room',
     title: '怎么开始一个协作任务？',
     keys: ['房间', '任务', '开始', '新建', '协作', '工作台', '流程'],
-    answer: '在「任务」首页点「新建」，选模板与参与的 Agent、可选绑定仓库和测试命令；进入工作台后在输入框里 @ 成员或 Agent 下达任务。卡片上可以继续 / 改方向 / 叫停，右栏查看工作树、审批与记忆。',
+    answer: '在「任务」首页点「新建」，选参与的 Agent、可选绑定仓库；进入房间后分两个区：Work 里 @ 自己的 Runner Agent 发起运行，在运行卡片上「接着做」，右侧抽屉看运行、记忆、模型和成员；Chat 里和成员聊天、传文件，也可以 @ 房间里的模型 Agent 让它回话。',
     source: '任务首页 › 新建房间',
     route: '/',
-  },
-  {
-    id: 'approval',
-    title: '审批权以谁为准？',
-    keys: ['审批', '批准', '待办', '通行密钥', '确认', '高风险'],
-    answer: '审批权以当前登录账号为准：只有被授权的账号能批准，换设备登录同样有效。高风险操作（如批准合并、删除房间）需要再次输入密码确认，并写入审计日志。待你处理的数量显示在「审阅」导航的角标上。',
-    source: '审阅页；方案 5.7.4',
-    route: '/reviews',
   },
   {
     id: 'memory',
@@ -137,14 +91,6 @@ export const POLLY_KB: KbEntry[] = [
     keys: ['主题', '深色', '浅色', '暗色', '夜间', 'dark', 'light'],
     answer: '电脑端侧边栏底部、手机端顶栏右侧都有太阳 / 月亮按钮；也可以直接让我在「操作」里帮你切换。默认跟随系统。',
     source: '侧边栏底部 / 手机顶栏',
-  },
-  {
-    id: 'agent-map',
-    title: 'Agent 地图显示什么？',
-    keys: ['地图', '节点', '设备', '租约', '心跳', '拓扑', '在线', '多机'],
-    answer: 'Agent 地图展示团队的设备节点（云端主节点 + 成员设备联通节点）、每个 Agent 的能力卡（模型、角色、健康、所属成员）、联通任务的租约与心跳状态，以及合并队列、Web Push 能力与断线补拉状态。2.2 起任务以租约下发，节点超时 60 秒未续约会自动改派。',
-    source: 'Agent 地图；docs/roadmap-v2.2.md 模块 4',
-    route: '/agent-map',
   },
   {
     id: 'polly',
@@ -170,5 +116,5 @@ export function searchKb(q: string, limit = 3): KbEntry[] {
   return scored.slice(0, limit).map((x) => x.e)
 }
 
-export const QUICK_QUESTIONS = ['merge', 'roles', 'intent', 'private-verify', 'stale', 'pwa', 'mcp', 'polly']
+export const QUICK_QUESTIONS = ['roles', 'pwa', 'mcp', 'polly']
   .map((id) => POLLY_KB.find((e) => e.id === id)!)

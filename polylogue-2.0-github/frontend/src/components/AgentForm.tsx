@@ -5,7 +5,6 @@ import { useToast } from '../state/toast'
 import { useWorkspace } from '../state/workspace'
 import { Avatar } from './Avatar'
 import { Icon } from './Icon'
-import { RolePicker } from './RolePicker'
 
 export const HEALTH: Record<AgentHealth, { label: string; tone: 'ok' | 'bad' | 'warn' | 'mute' }> = {
   unknown: { label: '未测试', tone: 'mute' },
@@ -153,8 +152,10 @@ export function AgentForm({ agent, onClose, onSaved }: Props) {
                 </label>
               </div>
               <div className="field full">
-                <label htmlFor="ag-role">角色预设与系统提示</label>
-                <RolePicker role={role} setRole={setRole} onPickName={(n) => { if (!name.trim()) setName(n) }} />
+                <label htmlFor="ag-role">角色说明（系统提示）</label>
+                <textarea id="ag-role" className="textarea" style={{ minHeight: 84 }} value={role}
+                  placeholder="它负责什么、怎么做、不做什么。例如：只检查数字和引用是否准确，不改写文字。"
+                  onChange={(e) => setRole(e.target.value)} />
               </div>
             </div>
           </section>

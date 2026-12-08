@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { DEFAULT_POLICY, ws, type ApprovalMode, type ContextMode, type InviteTtl, type LobbyAgent, type Session, type SessionPolicy } from '../api'
+import { DEFAULT_POLICY, ws, type ContextMode, type InviteTtl, type LobbyAgent, type Session, type SessionPolicy } from '../api'
 import { v12 } from '../api/v12client'
 import { MODALITY_NAME } from '../api/fileKinds'
 import { useToast } from '../state/toast'
@@ -15,12 +15,6 @@ const CONTEXT_OPTS: { value: ContextMode; label: string }[] = [
   { value: 'recent', label: '仅本会话' },
   { value: 'memory', label: '房间共享' },
   { value: 'full', label: '完整上下文' },
-]
-
-const APPROVAL_OPTS: { value: ApprovalMode; label: string }[] = [
-  { value: 'every_command', label: '全部审批' },
-  { value: 'risky_and_push', label: '危险+Push' },
-  { value: 'none', label: '无需登记' },
 ]
 
 const BASE_BRANCHES = ['main', 'develop', 'release']
@@ -49,7 +43,6 @@ export function Lobby({ session: s, myId, onSession }: Props) {
   const ready = lb.members.filter((m) => m.ready).length
   const expected = lb.expected_members
   const allReady = ready === joined && (expected == null || joined >= expected)
-  const approvalMode: ApprovalMode = s.approval_mode ?? policy.approval_mode ?? 'risky_and_push'
 
   const byOwner = useMemo(() => {
     const groups = new Map<string, LobbyAgent[]>()
@@ -254,7 +247,7 @@ export function Lobby({ session: s, myId, onSession }: Props) {
             )}
           </div>
 
-          {/* 右栏：协作规则、审批档位、预算上限、节点自检 */}
+          {/* 右栏：协作规则、预算上限、节点自检 */}
           <div className="lobby-right-col">
             <div className="card panel-card">
               <h2 className="card-h">协作规则</h2>
@@ -263,8 +256,6 @@ export function Lobby({ session: s, myId, onSession }: Props) {
                   title="开放调用" desc="成员可调用他人共享的 Agent，费用记在归属人名下" />
                 <Rule on={policy.agent_to_agent} disabled={!isOwner} onChange={(v) => setPolicy({ agent_to_agent: v })}
                   title="Agent 间自动委托" desc="允许 @委托 子任务，最多 3 层" />
-                <Rule on={policy.isolated_worktree !== false} disabled={!isOwner} onChange={(v) => setPolicy({ isolated_worktree: v })}
-                  title="独立 Worktree" desc="每个编码 Agent 隔离分支，由房主确认合并" />
                 <Rule on={policy.memory_auto !== false} disabled={!isOwner} onChange={(v) => setPolicy({ memory_auto: v })}
                   title="共享记忆自动提炼" desc="自动提取架构约定，人工确认后入库" />
               </div>
@@ -275,16 +266,6 @@ export function Lobby({ session: s, myId, onSession }: Props) {
                   {CONTEXT_OPTS.map((o) => (
                     <button key={o.value} aria-pressed={policy.context === o.value} disabled={!isOwner}
                       onClick={() => setPolicy({ context: o.value })}>{o.label}</button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="field">
-                <label>命令审批档位</label>
-                <div className="seg" role="group">
-                  {APPROVAL_OPTS.map((o) => (
-                    <button key={o.value} aria-pressed={approvalMode === o.value} disabled={!isOwner}
-                      onClick={() => setPolicy({ approval_mode: o.value })}>{o.label}</button>
                   ))}
                 </div>
               </div>
@@ -323,7 +304,7 @@ export function Lobby({ session: s, myId, onSession }: Props) {
             {s.members.map((m) => <Avatar key={m.user_id} name={m.name} short={m.short} color={m.color} kind="human" size="sm" />)}
           </div>
           <span style={{ fontSize: 12.5 }}>
-            {ready}/{joined} 成员就绪 · <b>{lb.selected.length}</b> 个已选 Agent · 审批档位 <b className="mono">{APPROVAL_OPTS.find((x) => x.value === approvalMode)?.label}</b>
+            {ready}/{joined} 成员就绪 · <b>{lb.selected.length}</b> 个已选 Agent
           </span>
           <span className="sp" />
           {isOwner ? (

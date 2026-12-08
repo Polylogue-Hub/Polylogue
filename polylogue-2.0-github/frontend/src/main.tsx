@@ -17,7 +17,6 @@ const RegisterPage = lazy(() => import('./pages/Register').then((m) => ({ defaul
 const MigratePage = lazy(() => import('./pages/Migrate').then((m) => ({ default: m.MigratePage })))
 const ResetPasswordPage = lazy(() => import('./pages/ResetPassword').then((m) => ({ default: m.ResetPasswordPage })))
 const WorkbenchPage = lazy(() => import('./pages/Workbench').then((m) => ({ default: m.WorkbenchPage })))
-const ReviewsPage = lazy(() => import('./pages/Reviews').then((m) => ({ default: m.ReviewsPage })))
 const NotificationsPage = lazy(() => import('./pages/Notifications').then((m) => ({ default: m.NotificationsPage })))
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })))
 const OwnerTransferPage = lazy(() => import('./pages/OwnerTransfer').then((m) => ({ default: m.OwnerTransferPage })))
@@ -28,7 +27,6 @@ const AdminSettingsPage = lazy(() => import('./pages/AdminSettings').then((m) =>
 const AgentsPage = lazy(() => import('./pages/Agents').then((m) => ({ default: m.AgentsPage })))
 const ExtensionsPage = lazy(() => import('./pages/Extensions').then((m) => ({ default: m.ExtensionsPage })))
 const UsagePage = lazy(() => import('./pages/Usage').then((m) => ({ default: m.UsagePage })))
-const AgentMapPage = lazy(() => import('./pages/AgentMap').then((m) => ({ default: m.AgentMapPage })))
 
 const Fallback = ({ label = '加载中…' }: { label?: string }) => (
   <div className="center-fill">{label}</div>
@@ -71,7 +69,6 @@ async function bootstrap() {
                   <Route element={<RequireAuth><Layout /></RequireAuth>}>
                     <Route path="/" element={<HomePage />} />
                     <Route path="/s/:id/*" element={<Suspense fallback={<Fallback label="加载工作台…" />}><WorkbenchPage /></Suspense>} />
-                    <Route path="/reviews" element={<Suspense fallback={<Fallback label="加载审阅页…" />}><ReviewsPage /></Suspense>} />
                     <Route path="/notifications" element={<Suspense fallback={<Fallback />}><NotificationsPage /></Suspense>} />
                     <Route path="/me" element={<Suspense fallback={<Fallback />}><SettingsPage /></Suspense>} />
                     <Route path="/settings" element={<Suspense fallback={<Fallback />}><SettingsPage /></Suspense>} />
@@ -84,7 +81,6 @@ async function bootstrap() {
                     <Route path="/agents" element={<Suspense fallback={<Fallback />}><AgentsPage /></Suspense>} />
                     <Route path="/extensions" element={<Suspense fallback={<Fallback />}><ExtensionsPage /></Suspense>} />
                     <Route path="/usage" element={<Suspense fallback={<Fallback />}><UsagePage /></Suspense>} />
-                    <Route path="/agent-map" element={<Suspense fallback={<Fallback label="加载 Agent 地图…" />}><AgentMapPage /></Suspense>} />
                   </Route>
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
