@@ -7,7 +7,7 @@
 import type { ConnStatus } from './client'
 import { extOf, kindOf } from './fileKinds'
 import type {
-  Agent, AgentCapabilities, AgentInput, AgentTestInput, AgentTestResult, FileKind, FileProcessing, Flow,
+  Agent, AgentCapabilities, AgentInput, AgentTestInput, AgentTestResult, FileKind, FileProcessing,
   Modality, Post, PostInput, ProviderPreset, Session, SessionAgent, SessionEvent, SessionFile, SessionInvite, SessionMember,
   SessionSummary, Task, TaskErrorCode, User,
 } from './types'
@@ -318,7 +318,6 @@ function seed() {
     id: 'r_pay',
     title: '支付网关重构 · 冲刺 23',
     space: 'team',
-    flow: 'pipe',
     owner_id: 'u_lin',
     updated_at: ago(5),
     last_preview: 'Codex：已完成退款幂等与重试改造，等待真实合并验证与审批',
@@ -352,7 +351,7 @@ function seed() {
   refreshCounts(pay)
 
   // 1. 合作：PDF 分析 + 审查（已完成，作为最近会话展示）
-  const a = newStore({ id: 'r_solo_pdf', title: 'Q3 经营报告要点核对', space: 'team', flow: 'pipe', owner_id: 'u_lin', updated_at: ago(40),
+  const a = newStore({ id: 'r_solo_pdf', title: 'Q3 经营报告要点核对', space: 'team', owner_id: 'u_lin', updated_at: ago(40),
     last_preview: '审查：第 2 条把硬件收入降幅写成了 16%，原文是 6%', members: [me()], agents: [toSessionAgent(agents[1]), toSessionAgent(agents[2])] })
   const pdf = seedFile(a.session.id, '2026Q3-经营报告.pdf', 2_480_000, 'u_lin', { created_at: ago(52) })
   a.files.push(pdf)
@@ -364,7 +363,7 @@ function seed() {
   refreshCounts(a)
 
   // 2. 合作：音频转写 + 部分失败
-  const b = newStore({ id: 'r_solo_audio', title: '用户访谈录音整理', space: 'team', flow: 'direct', owner_id: 'u_lin', updated_at: ago(60 * 5),
+  const b = newStore({ id: 'r_solo_audio', title: '用户访谈录音整理', space: 'team', owner_id: 'u_lin', updated_at: ago(60 * 5),
     last_preview: '资料整理：用户最常提到的问题是导出太慢', members: [me()], agents: [toSessionAgent(agents[0]), toSessionAgent(agents[4])] })
   const audio = seedFile(b.session.id, '访谈-1124.m4a', 38_400_000, 'u_lin', { created_at: ago(60 * 5 + 3) })
   b.files.push(audio)
@@ -377,7 +376,7 @@ function seed() {
   refreshCounts(b)
 
   // 3. 文件样例：所有类别和状态
-  const c = newStore({ id: 'r_solo_files', title: '文件格式样例', space: 'team', flow: 'direct', owner_id: 'u_lin', updated_at: ago(60 * 26),
+  const c = newStore({ id: 'r_solo_files', title: '文件格式样例', space: 'team', owner_id: 'u_lin', updated_at: ago(60 * 26),
     last_preview: '包含全部支持的文件类别和处理状态，方便检查预览界面', members: [me()], agents: [toSessionAgent(agents[0]), toSessionAgent(agents[2]), toSessionAgent(agents[3])] })
   const id = c.session.id
   c.files.push(
@@ -404,7 +403,7 @@ function seed() {
   refreshCounts(c)
 
   // 4. 合作房间：阿哲在线，已有一份共享表格
-  const d = newStore({ id: 'r_team_poster', title: '冬季新品海报评审', space: 'team', flow: 'direct', owner_id: 'u_lin', updated_at: ago(60 * 2),
+  const d = newStore({ id: 'r_team_poster', title: '冬季新品海报评审', space: 'team', owner_id: 'u_lin', updated_at: ago(60 * 2),
     last_preview: '阿哲：价格表我放上来了，海报等林传', members: [me(), member('u_zhe', true)],
     agents: [toSessionAgent(agents[3]), toSessionAgent(agents[1]), TEAM_AGENTS[0]] })
   const sheet = seedFile(d.session.id, '竞品价格.xlsx', 52_000, 'u_zhe', { created_at: ago(60 * 2 + 5) })
@@ -420,14 +419,6 @@ seed()
 /* ---------------- 任务引擎 ---------------- */
 
 const MAX_PARALLEL = 2
-const STAGE: Record<Flow, (i: number, n: number) => { stage: string | null; step: number }> = {
-  direct: () => ({ stage: null, step: 0 }),
-  pipe: (i, n) => (n === 2 ? [{ stage: '分析', step: 0 }, { stage: '审查', step: 1 }][i]
-    : i === 0 ? { stage: '规划', step: 0 } : i === n - 1 ? { stage: '审查', step: 2 } : { stage: '执行', step: 1 }),
-  round: (i) => ({ stage: '第 1 轮', step: i }),
-  cross: (i, n) => (i === n - 1 ? { stage: '裁判', step: 1 } : { stage: '独立回答', step: 0 }),
-  debate: (i, n) => (i === n - 1 ? { stage: '裁判', step: 2 } : i % 2 === 0 ? { stage: '正方', step: 0 } : { stage: '反方', step: 1 }),
-}
 
 function agentById(st: Store, id: string) { return st.session.agents.find((a) => a.agent_id === id) }
 
@@ -602,18 +593,16 @@ export const workspaceMock: WorkspaceApi = {
       const raw = JSON.parse(localStorage.getItem('polylogue.mockPrefs.v1') ?? '{}')
       return delay({
         default_agent_ids: Array.isArray(raw.default_agent_ids) ? raw.default_agent_ids : [],
-        session_flows: raw.session_flows && typeof raw.session_flows === 'object' ? raw.session_flows : {},
         session_targets: raw.session_targets && typeof raw.session_targets === 'object' ? raw.session_targets : {},
       })
     } catch {
-      return delay({ default_agent_ids: [], session_flows: {}, session_targets: {} })
+      return delay({ default_agent_ids: [], session_targets: {} })
     }
   },
   async savePreferences(patch) {
     const cur = await workspaceMock.preferences()
     const next = {
       default_agent_ids: patch.default_agent_ids ?? cur.default_agent_ids,
-      session_flows: { ...cur.session_flows, ...(patch.session_flows ?? {}) },
       session_targets: { ...cur.session_targets, ...(patch.session_targets ?? {}) },
     }
     try { localStorage.setItem('polylogue.mockPrefs.v1', JSON.stringify(next)) } catch { /* ignore */ }
@@ -715,7 +704,7 @@ export const workspaceMock: WorkspaceApi = {
     if (input.space === 'team') ags.forEach((a) => { a.shared = true })
     const repoName = input.repo_name || (input.repo_url ? input.repo_url.replace(/^.*[:/]([^/]+\/[^/]+?)(?:\.git)?$/, '$1') : '')
     const st = newStore({
-      id: uid('r_'), title: input.title?.trim() || '新的合作房间', space: 'team', flow: input.flow ?? 'direct',
+      id: uid('r_'), title: input.title?.trim() || '新的合作房间', space: 'team',
       owner_id: MOCK_ME.id, updated_at: now(), last_preview: '', members: [{ ...me(), joined_at: now() }], agents: [],
       repo_url: input.repo_url ?? '', repo_name: repoName, base_branch: input.base_branch ?? 'main',
       budget_cny: input.budget_cny ?? 100, cost_cny: 0, approval_mode: input.approval_mode ?? 'risky_and_push',
@@ -881,18 +870,16 @@ export const workspaceMock: WorkspaceApi = {
       if (existing) return delay(existing, 40)
     }
     const active = input.agent_ids.filter((aid) => agentById(st, aid)?.state === 'active')
-    if (!active.length && input.flow !== 'direct') throw new ApiError(400, 'no_agent', '至少选择一个已启用的 Agent')
-    const minimum: Partial<Record<Flow, number>> = { pipe: 2, cross: 3, debate: 3, round: 2 }
-    if (active.length < (minimum[input.flow] ?? 0)) throw new ApiError(400, 'invalid_flow', `${{ direct: '', pipe: '流水线', cross: '交叉验证', debate: '辩论', round: '圆桌' }[input.flow]}至少需要 ${minimum[input.flow]} 个 Agent`)
+    if (input.flow !== 'direct') throw new ApiError(400, 'invalid_request', '只支持自由协作')
     const p: Post = { id: uid('p_'), session_id: id, author_id: MOCK_ME.id, content: input.content, created_at: now(), flow: input.flow,
       agent_ids: active, attachments: input.attachments, handoff_task_id: input.handoff_task_id ?? null, client_id: input.client_id ?? null }
     st.posts.push(p)
-    st.session.flow = input.flow
     emit(st, { type: 'post', post: p })
 
     const created: Task[] = []
-    active.forEach((aid, i) => {
-      const { stage, step } = STAGE[input.flow](i, active.length)
+    active.forEach((aid) => {
+      const stage = null
+      const step = 0
       const ag = agentById(st, aid)!
       const routed = input.attachments.filter((a) => a.agent_ids.includes(aid))
       const input_files: string[] = []
@@ -904,9 +891,8 @@ export const workspaceMock: WorkspaceApi = {
         if (why) skipped_files.push({ file_id: f.id, reason: `「${f.name}」${why}` })
         else input_files.push(f.id)
       }
-      // 同一流程里，后一步依赖前一步的全部任务；接力消息依赖被接力的那条结果
-      const prev = created.filter((t) => t.step === step - 1 || (input.flow === 'round' && t.step < step && t.step === step - 1))
-      const depends_on = [...(input.handoff_task_id ? [input.handoff_task_id] : []), ...prev.map((t) => t.id)]
+      // 自由协作各自并行；接力消息依赖被接力的那条结果
+      const depends_on = input.handoff_task_id ? [input.handoff_task_id] : []
       const t: Task = { id: uid('t_'), session_id: id, post_id: p.id, agent_id: aid, stage, step, status: 'waiting', note: null, content: '', error: null,
         input_files, skipped_files, depends_on, created_at: now(), started_at: null, finished_at: null, attempt: 1, cost_cny: null }
       created.push(t)

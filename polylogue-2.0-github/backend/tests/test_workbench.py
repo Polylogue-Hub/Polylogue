@@ -89,6 +89,24 @@ class WorkbenchBoundaryTests(WorkbenchTestCase):
         first = self.ok("POST", room + "/posts", self.owner, json=post)
         self.assertEqual(self.ok("POST", room + "/posts", self.owner, json=post)["id"], first["id"])
 
+    def test_only_direct_posts_are_accepted(self):
+        agents = [self.agent(self.owner, name=f"Agent {n}") for n in range(3)]
+        room, session = self.room(agents)
+        self.ok("POST", room + "/start", self.owner)
+        ids = [agent["id"] for agent in agents]
+        for flow in ("round", "pipe", "cross", "debate"):
+            response = self.request("POST", room + "/posts", self.owner, json={
+                "content": "legacy", "flow": flow, "agent_ids": ids, "attachments": []})
+            self.assertEqual(response.status_code, 400, flow)
+        self.assertEqual(self.request("POST", "/api/sessions", self.owner, json={"flow": "pipe"}).status_code, 400)
+        self.assertNotIn("initial_flow", self.client.app.state.db.get("wb_rooms", session["id"]))
+        self.assertNotIn("flow", self.ok("GET", room, self.owner))
+        saved = self.ok("PATCH", "/api/preferences", self.owner, json={
+            "session_flows": {session["id"]: "pipe"}, "session_targets": {session["id"]: ids[:1]}})
+        self.assertEqual(saved, self.ok("GET", "/api/preferences", self.owner))
+        self.assertNotIn("session_flows", saved)
+        self.assertEqual(saved["session_targets"], {session["id"]: ids[:1]})
+
     def test_room_branch_worktree_authorization(self):
         agent = self.agent(self.owner)
         room, session = self.room([agent], guests=(self.alice,))

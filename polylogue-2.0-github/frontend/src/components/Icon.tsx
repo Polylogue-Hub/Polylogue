@@ -76,39 +76,6 @@ export function Icon({ name, size = 18, style }: { name: string; size?: number; 
   )
 }
 
-export function ModeGlyph({ mode, size = 26 }: { mode: string; size?: number }) {
-  const s = { width: size, height: size }
-  const line = { stroke: 'currentColor', strokeWidth: 1.4, fill: 'none' }
-  if (mode === 'round')
-    return (
-      <svg viewBox="0 0 40 40" style={s} fill="currentColor" aria-hidden>
-        <circle cx="20" cy="20" r="8" fill="none" stroke="currentColor" strokeWidth="1.6" />
-        <circle cx="20" cy="6" r="3" /><circle cx="33" cy="16" r="3" /><circle cx="28" cy="32" r="3" /><circle cx="12" cy="32" r="3" /><circle cx="7" cy="16" r="3" />
-      </svg>
-    )
-  if (mode === 'pipe')
-    return (
-      <svg viewBox="0 0 40 40" style={s} fill="currentColor" aria-hidden>
-        <circle cx="6" cy="20" r="3.5" /><circle cx="20" cy="11" r="3" /><circle cx="20" cy="20" r="3" /><circle cx="20" cy="29" r="3" /><circle cx="34" cy="20" r="3.5" />
-        <path d="M9.5 20h7M9 18l8-6M9 22l8 6M23 11l8 7M23 20h7.5M23 29l8-7" {...line} />
-      </svg>
-    )
-  if (mode === 'cross')
-    return (
-      <svg viewBox="0 0 40 40" style={s} fill="currentColor" aria-hidden>
-        <circle cx="8" cy="9" r="3" /><circle cx="20" cy="9" r="3" /><circle cx="32" cy="9" r="3" />
-        <path d="M8 13l12 13M20 13v13M32 13 20 26" {...line} />
-        <rect x="15" y="27" width="10" height="8" rx="2.5" />
-      </svg>
-    )
-  return (
-    <svg viewBox="0 0 40 40" style={s} fill="currentColor" aria-hidden>
-      <circle cx="8" cy="16" r="4" /><circle cx="32" cy="16" r="4" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M14 16h4M22 16h4" stroke="currentColor" strokeWidth="1.6" />
-      <rect x="16" y="26" width="8" height="8" rx="2.5" />
-    </svg>
-  )
-}
 
 export function BrandMark({ size = 28 }: { size?: number }) {
   return (

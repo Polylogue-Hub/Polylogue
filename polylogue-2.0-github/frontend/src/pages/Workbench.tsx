@@ -7,7 +7,6 @@ import { Avatar } from '../components/Avatar'
 import { ChatArea } from '../components/ChatArea'
 import { Icon } from '../components/Icon'
 import { Lobby, TTL_CHOICES, ttlValue } from '../components/Lobby'
-import { FLOW_NAME } from '../components/Timeline'
 import { WorkArea } from '../components/WorkArea'
 import { useOutbox } from '../state/outbox'
 import { useSession } from '../state/session'
@@ -264,4 +263,3 @@ function Workbench({ id, area }: { id: string; area: Area }) {
   )
 }
 
-export { FLOW_NAME }

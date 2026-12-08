@@ -355,7 +355,10 @@ export class ApiError extends Error {
 /* ================= 多人多 Agent 合作开发工作台 ================= */
 
 export type Space = 'team'
-export type Flow = 'direct' | Mode
+/** 新帖只用自由协作 */
+export type Flow = 'direct'
+/** 帖子上记录的协作方式：旧帖子可能是已删除的圆桌、流水线、交叉验证、辩论，只用于显示 */
+export type PostFlow = Flow | 'round' | 'pipe' | 'cross' | 'debate'
 export type Modality = 'text' | 'image' | 'audio' | 'video'
 
 export type ChannelKind = 'official' | 'compatible' | 'apikey_fan' | 'cli'
@@ -488,7 +491,6 @@ export interface SessionSummary {
   id: string
   title: string
   space: Space
-  flow: Flow
   owner_id: string
   updated_at: string
   last_preview: string
@@ -815,7 +817,7 @@ export interface Post {
   author_id: string
   content: string
   created_at: string
-  flow: Flow
+  flow: PostFlow
   agent_ids: string[]
   attachments: AttachmentRoute[]
   handoff_task_id: string | null
@@ -1055,7 +1057,6 @@ export type UserEvent =
 
 export interface UserPreferences {
   default_agent_ids: string[]
-  session_flows: Record<string, Flow>
   session_targets: Record<string, string[]>
 }
 

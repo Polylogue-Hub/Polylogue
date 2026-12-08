@@ -23,7 +23,7 @@ import {
 import { useSession } from './session'
 import { useToast } from './toast'
 
-const EMPTY_PREFS: UserPreferences = { default_agent_ids: [], session_flows: {}, session_targets: {} }
+const EMPTY_PREFS: UserPreferences = { default_agent_ids: [], session_targets: {} }
 
 interface Workspace {
   agents: Agent[]
@@ -54,7 +54,6 @@ function WorkspaceData({ children, signedIn }: { children: ReactNode; signedIn: 
   const updatePrefs = useCallback(async (patch: Partial<UserPreferences>) => {
     setPrefs((cur) => ({
       default_agent_ids: patch.default_agent_ids ?? cur.default_agent_ids,
-      session_flows: patch.session_flows ? { ...cur.session_flows, ...patch.session_flows } : cur.session_flows,
       session_targets: patch.session_targets ? { ...cur.session_targets, ...patch.session_targets } : cur.session_targets,
     }))
     try {

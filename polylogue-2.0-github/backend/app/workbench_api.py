@@ -54,7 +54,8 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Ident = Annotated[str, StringConstraints(min_length=1, max_length=100)]
 Key = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
 FanGroupId = Annotated[int, Field(strict=True, gt=0, le=1_000_000)]
-Flow = Literal["direct", "round", "pipe", "cross", "debate"]
+# 只剩自由协作。旧帖子里的 round、pipe、cross、debate 照常读出，新帖不再接受。
+Flow = Literal["direct"]
 ApprovalMode = Literal["none", "risky_and_push", "every_command"]
 BranchStatus = Literal["active", "review", "merged"]
 ApprovalDecision = Literal["approve", "reject", "once"]
@@ -369,7 +370,8 @@ async def providers(_user=Depends(current_user)):
 
 class PreferencesPatch(Input):
     default_agent_ids: list[Ident] | None = Field(default=None, max_length=24)
-    session_flows: dict[Ident, Flow] | None = None
+    # 旧客户端仍可能带上，读写都忽略
+    session_flows: dict[Ident, str] | None = None
     session_targets: dict[Ident, list[Ident]] | None = None
 
 
@@ -377,9 +379,8 @@ def _load_prefs(state, uid):
     raw = state.db.get("wb_user_prefs", uid) or {}
     owned_ids = {item["id"] for item in state.db.list("wb_agents") if item["owner_id"] == uid}
     defaults = [aid for aid in raw.get("default_agent_ids", []) if aid in owned_ids]
-    flows = {rid: fl for rid, fl in (raw.get("session_flows") or {}).items() if isinstance(rid, str) and fl in {"direct", "round", "pipe", "cross", "debate"}}
     targets = {rid: [aid for aid in aids if isinstance(aid, str)][:12] for rid, aids in (raw.get("session_targets") or {}).items() if isinstance(rid, str) and isinstance(aids, list)}
-    return dict(default_agent_ids=defaults, session_flows=flows, session_targets=targets)
+    return dict(default_agent_ids=defaults, session_targets=targets)
 
 
 @wb.get("/api/preferences")
@@ -394,11 +395,6 @@ async def patch_preferences(data: PreferencesPatch, user=Depends(current_user), 
     if data.default_agent_ids is not None:
         owned_ids = {item["id"] for item in state.db.list("wb_agents") if item["owner_id"] == uid}
         cur["default_agent_ids"] = [aid for aid in dict.fromkeys(data.default_agent_ids) if aid in owned_ids]
-    if data.session_flows is not None:
-        merged = dict(cur["session_flows"])
-        merged.update(data.session_flows)
-        # Keep most recent 100 sessions
-        cur["session_flows"] = dict(list(merged.items())[-100:])
     if data.session_targets is not None:
         merged = dict(cur["session_targets"])
         for rid, aids in data.session_targets.items():
@@ -826,7 +822,6 @@ async def create_session(data: SessionCreate, user=Depends(current_user), state=
     room = dict(
         id=rid, title=data.title or "新合作房间",
         owner_id=uid, space="team", member_ids=[uid], agent_states={}, updated_at=now_iso,
-        initial_flow=data.flow,
         repo_url=data.repo_url,
         repo_name=repo_name,
         base_branch=data.base_branch,
@@ -2094,18 +2089,9 @@ async def extract(rid: str, fid: str, data: Paths, user=Depends(current_user), s
     return [state.add_file(room, clean_name(name), user, entry["shared"], content, fid) for name, content in results]
 
 
-def plan(flow, agents_list):
-    if flow == "direct":
-        return [(0, None, aid) for aid in agents_list]
-    if flow == "round":
-        return [(i, f"第 {i + 1} 位", aid) for i, aid in enumerate(agents_list)]
-    if flow == "pipe":
-        return [(i, "审查" if i == len(agents_list) - 1 else ("规划" if i == 0 and len(agents_list) > 2 else "编码"), aid)
-                for i, aid in enumerate(agents_list)]
-    if flow == "cross":
-        return [(0, "交叉验证", aid) for aid in agents_list[:-1]] + [(1, "裁判", agents_list[-1])]
-    return [(i, "正方" if i % 2 == 0 else "反方", aid) for i, aid in enumerate(agents_list[:-1])] + [
-        (len(agents_list) - 1, "裁判", agents_list[-1])]
+def plan(agents_list):
+    # 自由协作：每个点名的 Agent 各自并行处理，没有阶段
+    return [(0, None, aid) for aid in agents_list]
 
 
 @wb.post("/api/sessions/{rid}/posts", status_code=201)
@@ -2115,8 +2101,7 @@ async def post(rid: str, data: Post, user=Depends(current_user), state=Depends(w
     if data.expected_author_id is not None and data.expected_author_id != uid:
         raise ApiError(409, "account_changed", "账号已切换，请在原账号重试")
     targets = list(dict.fromkeys(data.agent_ids))
-    minimum = {"direct": 0, "round": 2, "pipe": 2, "cross": 3, "debate": 3}
-    if len(targets) < minimum[data.flow] or any(room["agent_states"].get(aid) != "active" for aid in targets):
+    if any(room["agent_states"].get(aid) != "active" for aid in targets):
         raise ApiError(400, "invalid_targets", "请选择足够数量的启用 Agent")
     if targets and state.budget_exhausted(room):
         raise ApiError(402, "budget_exceeded",
@@ -2156,7 +2141,7 @@ async def post(rid: str, data: Post, user=Depends(current_user), state=Depends(w
                      handoff_task_id=data.handoff_task_id, client_id=data.client_id, _private=uid if private else None)
     users = {u["id"]: u["name"] for u in state.db.list("users")}
     new_tasks = []
-    for step, stage, aid in plan(data.flow, targets):
+    for step, stage, aid in plan(targets):
         deps = [task["id"] for task in new_tasks if task["step"] == step - 1]
         if data.handoff_task_id:
             deps.append(data.handoff_task_id)

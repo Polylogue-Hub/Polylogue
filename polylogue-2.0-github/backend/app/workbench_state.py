@@ -314,7 +314,6 @@ class Workbench:
         budget_cny = room.get("budget_cny")
         budget_exceeded = bool(budget_cny is not None and cost_cny >= budget_cny)
         budget_warning = bool(budget_cny is not None and budget_cny > 0 and cost_cny >= budget_cny * 0.8)
-        initial_flow = room.get("initial_flow", "direct")
         policy = session_policy(room)
         return dict(
             id=rid, title=room["title"], space="team", owner_id=room["owner_id"], updated_at=room["updated_at"],
@@ -333,7 +332,6 @@ class Workbench:
             branch_count=len(branches),
             worktree_count=len(worktrees),
             pending_approvals=pending_approvals,
-            initial_flow=initial_flow, flow=posts[-1]["flow"] if posts else initial_flow,
             last_preview=posts[-1]["content"][:90] if posts else "",
             agent_count=len(agents), member_count=len(members), file_count=len(files),
             busy=any(task["status"] in ACTIVE for task in tasks), members=members, agents=agents,
