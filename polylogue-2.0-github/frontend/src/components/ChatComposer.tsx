@@ -27,7 +27,6 @@ interface Props {
   setAttached: (next: string[] | ((current: string[]) => string[])) => void
   relay: Task | null
   relayAgentName?: string
-  autoReply?: boolean
   onClearRelay(): void
   onSent?(): void
 }
@@ -35,7 +34,7 @@ interface Props {
 /** Chat 区的发言框：文字、@ 模型 Agent、附件与投递、接力、预算拦截。没有模式切换，也没有 Runner。 */
 export function ChatComposer({
   sessionId, agents, files, team, disabled, budgetExceeded,
-  attached, setAttached, relay, relayAgentName, onClearRelay, onSent, autoReply,
+  attached, setAttached, relay, relayAgentName, onClearRelay, onSent,
 }: Props) {
   const { user } = useSession()
   const toast = useToast()
@@ -305,7 +304,7 @@ export function ChatComposer({
         {blocked.length > 0 ? (
           <span className="warn"><Icon name="warn" size={12} />{blocked.map((b) => `${b.a.name}：「${b.f.name}」${b.why}`).join('；')}</span>
         ) : (
-          <span>{free && autoReply ? '未指定 Agent 时将由协调者自动分派。' : DIRECT_HINT}</span>
+          <span>{DIRECT_HINT}</span>
         )}
         <label className="share-toggle">
           <input type="checkbox" checked={shareUploads} disabled={busy} onChange={(e) => setShareUploads(e.target.checked)} />

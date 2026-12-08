@@ -343,42 +343,7 @@ class FakeLLM:
         scripted = self.tool_script(model, messages, tools) if self.tool_script else None
         reply, calls = scripted if scripted is not None else (self.replies.get(model), [])
         if reply is None:
-            request = messages[-1]["content"] if messages else ""
-            speaker = re.match(r"现在轮到你（(.+?)），本轮要求：", request)
-            identity = speaker.group(1) if speaker else model
-            goal = request[speaker.end():] if speaker else request
-            round_number = re.search(r"第 (\d+) 轮", goal.split("\n", 1)[0])
-            stage = f"第 {round_number[1]} 轮" if round_number else "发言"
-            response = "我会结合讨论补充一个可执行的建议，先从最容易验证的步骤开始。"
-            if goal.startswith("独立回答"):
-                stage, response = "独立回答", "我的建议是先做小规模试点，结果还需要数据验证。"
-            elif goal.startswith("完成这项任务"):
-                stage, response = "执行稿", "已整理目标、执行步骤和验收条件。"
-            elif goal.startswith(("汇总讨论", "合并通过审查")):
-                stage, response = "汇总", "综合本次讨论，先确认目标，再按明确的步骤推进。"
-            elif goal.startswith("给出最终裁决"):
-                stage, response = "最终裁决", "综合各回合，正方的论据更完整，反方提出的风险仍需验证。"
-            elif round_number and "正方陈词" in goal.split("\n", 1)[0]:
-                response = "正方主张先试行，因为小规模试点能较快验证成效。"
-            elif round_number and "反方陈词" in goal.split("\n", 1)[0]:
-                response = "反方建议先确认资源与风险，避免试点结论失真。"
-            if "请先回应：" in request:
-                response = "我先回应刚才的插话。" + response
-            reply = f"（{identity} {stage}）{response}"
-            if goal.startswith('输出任务列表。仅返回 JSON'):
-                reply = json.dumps({"tasks": ["梳理目标与限制", "制定行动计划"]}, ensure_ascii=False)
-            elif goal.startswith('给出审查结论。仅返回 JSON'):
-                reply = json.dumps({"verdict": "approved", "comment": "步骤明确，可以合并。"}, ensure_ascii=False)
-            elif goal.startswith('逐个点评其他匿名回答。仅返回 JSON'):
-                labels = [match[1] for item in messages[:-1] if (match := re.match(r"\[(回答 [A-Z]+)\]：", item["content"]))]
-                reply = json.dumps({"reviews": {label: {"score": 8, "comment": "建议清楚。"} for label in labels}}, ensure_ascii=False)
-            elif '给出结论、共识与分歧。仅返回 JSON' in goal.split("\n", 1)[0]:
-                reply = json.dumps({"conclusion": "先试行，再根据反馈调整。", "agreements": ["先明确目标"],
-                                    "disagreements": ["执行节奏有待比较"]}, ensure_ascii=False)
-            elif '正方倾向分。仅返回 JSON' in goal.split("\n", 1)[0]:
-                reply = json.dumps({"score_pro": 58, "comment": "本轮正方的论据更完整。"}, ensure_ascii=False)
-            elif messages and messages[0]["content"].startswith("压缩早期讨论"):
-                reply = "早期讨论明确了目标、实施步骤与待验证风险。"
+            reply = f"（{model}）我会先从最容易验证的步骤开始。"
         available = len(reply) if max_tokens is None else max(0, max_tokens - self.thinking_tokens)
         truncated = len(reply) > available
         reply = reply[:available]

@@ -24,10 +24,7 @@ from .db import Store, now
 from .runner_service import room_agents, room_runs
 from .runner_api import RunnerHub, recycle, runner_router
 from .runner_gateway import router as runner_gateway_router
-from .links import links
 from .mcp_server import mcp_router
-from .private_verify import private_verify
-from .review_conclusions import reviews_router
 from .workbench_api import wb
 from .workbench_state import Workbench
 
@@ -99,10 +96,8 @@ def create_app(settings: Settings | None = None):
         return failure(exc.status, exc.code, exc.message, exc.detail)
 
     @app.exception_handler(RequestValidationError)
-    async def invalid_request(request: Request, _exc: RequestValidationError):
-        path = request.url.path
-        status = 422 if path == "/api/role-presets" or path.startswith("/api/role-presets/") else 400
-        return failure(status, "invalid_request", "请求字段无效")
+    async def invalid_request(_request: Request, _exc: RequestValidationError):
+        return failure(400, "invalid_request", "请求字段无效")
 
     @app.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException):
@@ -117,10 +112,7 @@ def create_app(settings: Settings | None = None):
     app.include_router(runner_router)
     app.include_router(runner_gateway_router)
     app.include_router(api)
-    app.include_router(links)
     app.include_router(mcp_router)
-    app.include_router(private_verify)
-    app.include_router(reviews_router)
     app.include_router(wb)
     return app
 

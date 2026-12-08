@@ -5,7 +5,60 @@
 
 先读 [phase1-plan.md](phase1-plan.md)，它是第一阶段的方案、协议契约和验收标准。本文只补充方案里没有的东西：分工、当前进度、待修问题、这台电脑上实测出来的环境事实。
 
-## 0. 当前状态（2026-12-08，阶段 5A Work / Chat 分区）
+## 0. 当前状态（2026-12-08，阶段 5B 清理）
+
+分支为 `feat/runner-phase5-cleanup`，从合并了 5A 的 `origin/main` @ `713c735`（PR #8）切出。按 [phase5-plan.md](phase5-plan.md) 第 5 节 B1–B6 实现。负责人在 5A 检测期间要求直接开始 5B，所以没有单独写 5B 的交接文档，以方案第 5 节和第 11 节的决定为准。实现在工作仓库旁边的 git worktree `new-chat-2/Polylogue-5b` 里完成，没有动工作仓库的检出。
+
+### 提交
+
+| 提交 | 内容 |
+| --- | --- |
+| `a80afda` | B1。只接受自由协作；`plan()` 和最少人数只剩 direct；不再写 `initial_flow`，会话视图去掉 `flow`；偏好里的 `session_flows` 读写都忽略；前端删除模式类型、词条、`ModeGlyph` 和模拟的阶段引擎 |
+| `3d2f0bc` | B2。删除自动委托 `agent_to_agent` 和协调者分派 `auto_reply`（连同 `followup`、`route_post`），旧房间存着的开关读时忽略；状态条、大厅、Chat 提示去掉 |
+| `ce8c1fd` | B3。删除 `/api/role-presets` 四个接口和 422 特例、`RolePicker.tsx`、`rolePresets.ts` 及其样式 |
+| `260abfc` | B4 后端。删除 `merge_verify.py`、`intent_contract.py`、`private_verify.py`、`review_conclusions.py` 及任务分支、工作副本、镜像、测试记录、组合验证、审批、私下验收、审阅接口；`normalize_branch_ref` 移到 `runner_service.py`；MCP 的审阅工具和审批权限一并删除 |
+| `dee62eb` | B4 前端。删除审阅页、地图页、`WorktreePanel`、`PrivateVerifyPanel`、`ApprovalPanel`、`LiteCodeEditor`，以及对应的客户端方法、模拟实现、类型、事件和房间状态；通知页只留主管理员转让和推送通知 |
+| `7569d41` | B5。删除 `links.py`、`node/`、`RoomLinks.tsx` 和 `api/links.ts`；发布脚本不再带 `node/` |
+| `5f6f6cb` | B6。删除 `schemas.py` 的 `Mode`、`Duty`、`RoomInput`，`context.py` 的两个函数，测试模型里为旧模式准备的固定回复，`sandbox.py` 与 `SANDBOX_*` 配置，`CodeRunner.tsx` |
+| B7 | README、更新日志、路线图和本节 |
+
+### 测试（本机 Git Bash，后端用 `polylogue-srceviewenv` 的解释器）
+
+| 套件 | 切出分支时（= 5A 收尾） | B6 之后 |
+| --- | --- | --- |
+| 后端 `pytest -q` | 125 项、56 个子测试 | 101 项、56 个子测试 |
+| Runner `unittest` | 87 项，跳过 1 项 | 87 项，跳过 1 项 |
+| 节点 `unittest` | 3 项 | 随 `node/` 删除（B5） |
+| 前端 | `tsc -b`、构建、6 项 `node:test` | `tsc -b`、构建、6 项 `node:test` |
+
+后端项数：125，加新增 5 项（B1 只收自由协作、B2 不再自动委托、B4 分支名单元测试和接口测试、B5 删房间清理旧记录），减删除 29 项（4 个测试文件共 25 项，`test_workbench.py` 3 项，`test_rbac_wp2.py` 1 项），得 101。
+
+模拟模式加无头 Chrome 走了一遍：首页、房间 Work 区发起运行、Chat 区 @ 模型 Agent 并收到回复、通知页、设置页、团队页、`/reviews` 和 `/agent-map` 回首页、建房间、大厅、开始协作后进入 Work；控制台没有报错，页面上不再出现待审批、分支数、自动委托、角色预设、可审批等字样。
+
+### 删除或改动的已有测试（方案 R6：只删被清理功能的测试）
+
+- 整个删除：`test_merge_verify_wp3.py`、`test_intent_wp4.py`、`test_private_verify_wp5.py`、`test_reviews_wp6.py`、`node/test_agent.py`。
+- 删除的用例：`test_workbench.py` 的 `test_room_branch_worktree_authorization`、`test_approval_is_private_to_authorized_viewers_and_single_decision`、`test_revoked_node_stays_revoked_after_member_rejoins`；`test_rbac_wp2.py` 的 `test_account_based_approval_cross_device_sync_concurrency_and_high_risk_reauth`。
+- 删掉的断言行：`test_rbac_wp2.py` 权限矩阵里 `approval.decide` 的 5 行；`test_mcp_server.py` 里检查 `polylogue_list_reviews` 的 2 行；`test_workbench.py` 快照键集合里去掉 `branches`、`approvals`、`worktrees`、`events`。
+
+### 偏离与补充
+
+1. 基线：方案说 5B 的交接在 5A 验收后写；负责人要求直接开始，分支从合并了 5A 的 `main` 切出。
+2. 接口兼容：`Input` 禁止多余字段，所以建房间的 `flow`（只认 direct）、偏好的 `session_flows`、发帖的 `branch_id` 保留为「接受但忽略」，免得旧客户端和离线发件箱里旧版本留下的请求被拒。
+3. B4 额外删除：MCP 的 `polylogue_list_reviews` 工具和房间列表里的 `approval_mode`；`db.py` 的三个测试记录读写方法（`test_runs` 表结构保留，不动已有数据）。修改房间信息现在一律要求房主（原来成员只能切换任务分支，这一项随任务分支删除）。
+4. B4 前端额外改了设置页、助手占位文字和演示房间里提到审批、合并验证、审阅的文案。
+5. B5：移出成员不再清理联通记录；删房间仍清理 `links`、`link_jobs` 和 B4 那些功能的旧集合，有新测试覆盖。
+6. B6：一并删除不再使用的 pytest `docker` 标记和 compose 里的 `SANDBOX_ENABLED`。
+7. 模型 Agent 的任务提示词里仍有「阶段：…」一行（旧任务重试时有阶段名，新任务显示「直接处理」），没有改。
+
+### 留给负责人决定
+
+- `llm.py` 和 `context.py` 已经没有任何模块使用（旧圆桌引擎留下的，`llm.py` 还依赖 `litellm`）。方案 B6 只列了其中几处，整块删除和去掉 `litellm` 依赖没有做。
+- `schemas.py` 里 `Say`、`Steer`、`RunFile`、`RunEvent`、`Action` 等旧房间接口的模型、前端 `api/mock.ts` 与 `types.ts` 里的旧 `Room`/`Mode` 类型也没人用了，同样没有动。
+- 被删组件留下的样式类（`styles.css`）没有清理。
+- 登录页的宣传卡片、审计页页头、主管理员转让页仍写着审批、合并验证、审阅结论等字样（产品文案，没有改）。
+
+## 阶段 5A 状态归档（2026-12-08，Work / Chat 分区，已合并为 PR #8）
 
 分支为 `feat/runner-phase5-workchat`，从 `feat/runner-phase4-model` @ `3893fe0`（4B 验收文档提交）切出。4B 的 C10 待修、未合并，本分支没有合入 `main`。方案见 [phase5-plan.md](phase5-plan.md)，分工见 [handoff-astra-phase5.md](handoff-astra-phase5.md)。负责人 2026-12-08 指示，实现由另一个会话替 Astra 完成，规划与验收分工不变。
 

@@ -1,27 +1,19 @@
 /* ================= 多人多 Agent 合作开发扩展接口契约 ================= */
-import type { AgentCapabilities, AgentHealth, ApprovalMode, ChannelKind, Space } from './types'
+import type { AgentCapabilities, AgentHealth, ChannelKind, Space } from './types'
 
 export type SessionPhase = 'lobby' | 'active'
 export type ContextMode = 'full' | 'recent' | 'memory'
 
 export interface SessionPolicy {
   agents_open: boolean
-  agent_to_agent: boolean
-  auto_reply: boolean
   context: ContextMode
   memory_auto?: boolean
-  isolated_worktree?: boolean
-  approval_mode?: ApprovalMode
 }
 
 export const DEFAULT_POLICY: SessionPolicy = {
   agents_open: true,
-  agent_to_agent: true,
-  auto_reply: false,
   context: 'memory',
   memory_auto: true,
-  isolated_worktree: true,
-  approval_mode: 'risky_and_push',
 }
 
 export interface LobbyAgent {

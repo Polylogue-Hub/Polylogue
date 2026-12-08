@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useState } from 'react'
-import type { Flow, Post, Session, SessionAgent, SessionFile, Task, TaskStatus } from '../api'
+import type { Post, PostFlow, Session, SessionAgent, SessionFile, Task, TaskStatus } from '../api'
 import { fmtDateTime, yuan } from '../labels'
 import { Avatar } from './Avatar'
 import { FileIcon } from './Files'
 import { Icon } from './Icon'
 import { HumanText, MarkdownText } from './RichText'
 
-export const FLOW_NAME: Record<Flow, string> = { direct: '自由协作', round: '圆桌讨论', pipe: '流水线', cross: '交叉验证', debate: '辩论' }
+/** 帖子上的协作方式标签，旧模式的帖子照常显示 */
+export const FLOW_NAME: Record<PostFlow, string> = { direct: '自由协作', round: '圆桌讨论', pipe: '流水线', cross: '交叉验证', debate: '辩论' }
 
 export const TASK_STATUS: Record<TaskStatus, { label: string; tone: 'run' | 'ok' | 'bad' | 'mute' | 'wait' }> = {
   waiting: { label: '等待中', tone: 'wait' },

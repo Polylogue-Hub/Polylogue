@@ -89,61 +89,46 @@ class WorkbenchBoundaryTests(WorkbenchTestCase):
         first = self.ok("POST", room + "/posts", self.owner, json=post)
         self.assertEqual(self.ok("POST", room + "/posts", self.owner, json=post)["id"], first["id"])
 
-    def test_room_branch_worktree_authorization(self):
-        agent = self.agent(self.owner)
-        room, session = self.room([agent], guests=(self.alice,))
-        other, other_session = self.room([agent])
+    def test_only_direct_posts_are_accepted(self):
+        agents = [self.agent(self.owner, name=f"Agent {n}") for n in range(3)]
+        room, session = self.room(agents)
         self.ok("POST", room + "/start", self.owner)
-        self.assertEqual(404, self.request("GET", room + "/worktrees", self.outside).status_code)
-        branch = session["active_branch_id"]
-        self.assertEqual(403, self.request("PATCH", room + f"/branches/{branch}", self.alice,
-                                          json={"title": "Different title"}).status_code)
-        self.ok("POST", room + "/branches", self.alice, json={"branch_id": branch})
-        foreign_branch = other_session["active_branch_id"]
-        self.assertEqual(404, self.request("POST", room + "/branches", self.alice,
-                                          json={"branch_id": foreign_branch}).status_code)
-        self.assertEqual(404, self.request("PATCH", other, self.outside, json={"title": "New"}).status_code)
-        wt = self.ok("GET", room + "/worktrees", self.alice)[0]
-        for suffix in ("merge", "reject"):
-            response = self.request("POST", room + f"/worktrees/{wt['id']}/{suffix}", self.alice)
-            self.assertEqual(response.status_code, 403)
-        review_update = {"worktree_branch": wt["worktree_branch"], "status": "review"}
-        self.assertEqual(403, self.request("POST", room + "/worktrees", self.alice,
-                                          json=review_update).status_code)
-        self.assertEqual(400, self.request("POST", room + "/worktrees", self.alice,
-                                          json={"worktree_branch": "wt/example", "status": "merged"}).status_code)
-        self.ok("POST", room + "/worktrees", self.owner, json={**review_update, "files_changed": 7})
-        updated = self.ok("POST", room + "/worktrees", self.owner,
-                          json={"worktree_branch": wt["worktree_branch"], "ci_status": "passed"})
-        self.assertEqual(updated["files_changed"], 7)
-        self.assertEqual(self.ok("POST", room + f"/worktrees/{wt['id']}/merge", self.owner)["status"], "merged")
-        self.assertEqual(409, self.request("POST", room + f"/worktrees/{wt['id']}/reject", self.owner).status_code)
+        ids = [agent["id"] for agent in agents]
+        for flow in ("round", "pipe", "cross", "debate"):
+            response = self.request("POST", room + "/posts", self.owner, json={
+                "content": "legacy", "flow": flow, "agent_ids": ids, "attachments": []})
+            self.assertEqual(response.status_code, 400, flow)
+        self.assertEqual(self.request("POST", "/api/sessions", self.owner, json={"flow": "pipe"}).status_code, 400)
+        self.assertNotIn("initial_flow", self.client.app.state.db.get("wb_rooms", session["id"]))
+        self.assertNotIn("flow", self.ok("GET", room, self.owner))
+        saved = self.ok("PATCH", "/api/preferences", self.owner, json={
+            "session_flows": {session["id"]: "pipe"}, "session_targets": {session["id"]: ids[:1]}})
+        self.assertEqual(saved, self.ok("GET", "/api/preferences", self.owner))
+        self.assertNotIn("session_flows", saved)
+        self.assertEqual(saved["session_targets"], {session["id"]: ids[:1]})
 
-    def test_approval_is_private_to_authorized_viewers_and_single_decision(self):
-        agent = self.agent(self.owner)
-        room, _ = self.room([agent], guests=(self.alice, self.bob))
+    def test_agents_no_longer_delegate_or_auto_reply(self):
+        first, second = self.agent(self.owner, name="First"), self.agent(self.owner, name="Second")
+        room, session = self.room([first, second])
         self.ok("POST", room + "/start", self.owner)
-        foreign = self.agent(self.outside)
-        self.assertEqual(404, self.request("POST", room + "/approvals", self.owner,
-            json={"title": "Review", "command": "git status", "agent_id": foreign["id"]}).status_code)
-        for sensitive in (SECRET, BASE_URL):
-            response = self.request("POST", room + "/approvals", self.owner,
-                                    json={"title": "Review", "command": sensitive})
-            self.assertEqual(response.status_code, 400)
-            self.assertNotIn(sensitive, response.text)
-        approval = self.ok("POST", room + "/approvals", self.alice, json={
-            "title": "Review", "command": "git status", "detail": "private review note",
-        })
-        self.assertEqual(self.ok("GET", room + "/approvals", self.bob)[0]["command"], "")
-        self.assertEqual(self.ok("GET", room + "/approvals", self.owner)[0]["command"], "git status")
-        endpoint = room + f"/approvals/{approval['id']}/decide"
-        self.assertEqual(403, self.request("POST", endpoint, self.bob, json={"decision": "approve"}).status_code)
-        self.assertEqual(403, self.request("POST", endpoint, self.owner, json={"decision": "once"}).status_code)
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            calls = [workers.submit(self.request, "POST", endpoint, actor, json={"decision": decision, "confirm_password": "StrongHost99"})
-                     for actor, decision in ((self.owner, "once"), (self.alice, "reject"))]
-            self.assertEqual(sorted(call.result().status_code for call in calls), [200, 409])
-        self.assertEqual(409, self.request("POST", endpoint, self.owner, json={"decision": "approve"}).status_code)
+        db = self.client.app.state.db
+        with db.transaction():
+            stored = db.get("wb_rooms", session["id"])
+            db.put("wb_rooms", session["id"], stored | {"policy": {**(stored.get("policy") or {}),
+                                                                   "agent_to_agent": True, "auto_reply": True}})
+        policy = self.ok("GET", room, self.owner)["policy"]
+        self.assertNotIn("agent_to_agent", policy)
+        self.assertNotIn("auto_reply", policy)
+        self.assertEqual(self.request("PATCH", room + "/policy", self.owner, json={"agent_to_agent": True}).status_code, 400)
+        post = {"flow": "direct", "attachments": []}
+        self.ok("POST", room + "/posts", self.owner, json=post | {"content": "nobody picked", "agent_ids": []})
+        # The fake reply repeats the post, so the old delegation would have picked up @Second.
+        self.ok("POST", room + "/posts", self.owner, json=post | {"content": "please ask @Second", "agent_ids": [first["id"]]})
+        deadline = monotonic() + 5
+        while monotonic() < deadline and not any(t["status"] == "done" for t in db.list("wb_tasks")):
+            sleep(0.05)
+        sleep(0.5)
+        self.assertEqual([(t["agent_id"], t["status"]) for t in db.list("wb_tasks")], [(first["id"], "done")])
 
     def test_team_agent_extensions_and_directory(self):
         shared = self.agent(self.owner, monthly_budget_cny=10)
@@ -210,22 +195,26 @@ class WorkbenchBoundaryTests(WorkbenchTestCase):
             snapshot = socket.receive_json()
             self.assertEqual(snapshot["type"], "snapshot")
             self.assertFalse(snapshot["files"])
-            self.assertTrue({"session", "posts", "tasks", "branches", "approvals", "worktrees", "memory", "events"} <= snapshot.keys())
+            self.assertTrue({"session", "posts", "tasks", "memory"} <= snapshot.keys())
             socket.receive_json()  # presence
             self.ok("DELETE", room + f"/members/{self.alice[0]}", self.owner)
             with self.assertRaises(WebSocketDisconnect) as closed:
                 socket.receive_json()
             self.assertEqual(closed.exception.code, 4404)
 
-    def test_revoked_node_stays_revoked_after_member_rejoins(self):
-        room, session = self.room([self.agent(self.owner)], guests=(self.alice,))
-        link = f"/api/rooms/{session['id']}/links"
-        token = self.ok("POST", link, self.owner, json={"peer_id": self.alice[0], "name": "Fixture"})["token"]
-        headers = {"X-Polylogue-Node": token}
-        self.assertEqual(self.client.post("/api/links/poll", headers=headers).status_code, 200)
-        self.ok("DELETE", room + f"/members/{self.alice[0]}", self.owner)
-        self.invite(room, self.alice)
-        self.assertEqual(self.client.post("/api/links/poll", headers=headers).status_code, 401)
+    def test_deleting_a_room_clears_records_of_removed_features(self):
+        room, session = self.room([self.agent(self.owner)])
+        db = self.client.app.state.db
+        rid = session["id"]
+        legacy = [("wb_branches", "session_id"), ("wb_worktrees", "session_id"), ("wb_approvals", "session_id"),
+                  ("wb_events", "session_id"), ("wb_review_conclusions", "session_id"),
+                  ("links", "room_id"), ("link_jobs", "room_id")]
+        with db.transaction():
+            for collection, key in legacy:
+                db.put(collection, "old_" + collection, {"id": "old_" + collection, key: rid})
+        self.assertEqual(self.request("DELETE", room, self.owner).status_code, 204)
+        for collection, _ in legacy:
+            self.assertIsNone(db.get(collection, "old_" + collection), collection)
 
     def test_room_rejects_credential_bearing_repo_url(self):
         response = self.request("POST", "/api/sessions", self.owner, json={

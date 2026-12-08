@@ -147,15 +147,7 @@ class RBACWP2Tests(TestCase):
         self.assertFalse(can(admin, "owner.transfer", target=other_member))
         self.assertFalse(can(member, "owner.transfer", target=other_member))
 
-        # Approvals
-        room_with_admin = {"owner_id": "u_m", "member_ids": ["u_m", "u_a", "u_m2"]}
         room_without_admin = {"owner_id": "u_m", "member_ids": ["u_m", "u_m2"]}
-        ap = {"owner_id": "u_m"}
-        self.assertTrue(can(member, "approval.decide", room=room_with_admin, approval=ap))
-        self.assertFalse(can(other_member, "approval.decide", room=room_with_admin, approval=ap))
-        self.assertTrue(can(owner, "approval.decide", room=room_without_admin, approval=ap))
-        self.assertTrue(can(admin, "approval.decide", room=room_with_admin, approval=ap))
-        self.assertFalse(can(admin, "approval.decide", room=room_without_admin, approval=ap))
 
         # System & Audit
         self.assertTrue(can(owner, "settings.update_global"))
@@ -308,63 +300,3 @@ class RBACWP2Tests(TestCase):
         self.assertEqual(self._req("DELETE", f"/api/sessions/{rm['id']}?confirm=true", self.owner,
                                    json={"confirm_password": "OwnerPass99"}).status_code, 204)
 
-    def test_account_based_approval_cross_device_sync_concurrency_and_high_risk_reauth(self):
-        # Alice creates room with Admin inside; Owner is NOT in room; Bob is NOT in room
-        rm, ag = self._room(self.alice, guests=(self.admin,))
-        # Alice creates a high-risk approval (git_push)
-        ap = self._req("POST", f"/api/sessions/{rm['id']}/approvals", self.alice, json={
-            "kind": "git_push", "risk": "high", "title": "Push main", "command": "git push origin main",
-        }).json()
-        self.assertTrue(ap["require_reauth"])
-
-        # Owner CAN view and decide even though not in room; high-risk approval requires password
-        self.assertEqual(self._req("GET", f"/api/sessions/{rm['id']}/approvals", self.owner).status_code, 200)
-        self.assertEqual(
-            self._req("POST", f"/api/sessions/{rm['id']}/approvals/{ap['id']}/decide", self.owner,
-                      json={"decision": "approve"}).status_code,
-            403,
-        )
-
-        # Alice logs in on a second device (iPhone) and listens on /ws/user from Windows
-        r_phone = self.client.post(
-            "/api/auth/login",
-            headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari/604.1"},
-            json={"username": "alice_u", "password": "AlicePass99"},
-        )
-        alice_phone = {"cookie": r_phone.cookies.get("rt_session")}
-        self.client.cookies.clear()
-
-        with self.client.websocket_connect(
-            ORIGIN.replace("https:", "wss:") + "/ws/user",
-            headers={"Cookie": f"rt_session={self.alice['cookie']}", "Origin": ORIGIN},
-        ) as ws:
-            ws.receive_json()  # hello
-            # Approve from iPhone with confirm_password
-            dec = self._req("POST", f"/api/sessions/{rm['id']}/approvals/{ap['id']}/decide", alice_phone,
-                            json={"decision": "approve", "confirm_password": "AlicePass99"})
-            self.assertEqual(dec.status_code, 200, dec.text)
-            body = dec.json()
-            self.assertEqual(body["decided_device"], "iPhone · Safari")
-            self.assertEqual(body["decided_by"], self.alice["id"])
-            # Windows receives approval_synced event
-            sync = ws.receive_json()
-            self.assertEqual(sync["type"], "approval_synced")
-            self.assertEqual(sync["decided_device"], "iPhone · Safari")
-
-        # Second attempt returns 409 with who & device info
-        dup = self._req("POST", f"/api/sessions/{rm['id']}/approvals/{ap['id']}/decide", self.admin,
-                        json={"decision": "approve", "confirm_password": "AdminPass99"})
-        self.assertEqual(dup.status_code, 409)
-        self.assertIn("iPhone · Safari", dup.json()["error"]["message"])
-        self.assertEqual(dup.json()["error"]["detail"]["decided_device"], "iPhone · Safari")
-
-        # Admin CANNOT decide approval in a room admin is NOT a member of
-        rm2, _ = self._room(self.bob)
-        ap2 = self._req("POST", f"/api/sessions/{rm2['id']}/approvals", self.bob, json={
-            "kind": "shell_command", "risk": "low", "title": "Run lint", "command": "ruff check",
-        }).json()
-        self.assertEqual(self._req("POST", f"/api/sessions/{rm2['id']}/approvals/{ap2['id']}/decide", self.admin,
-                                   json={"decision": "approve"}).status_code, 404)
-        # Owner CAN decide in rm2!
-        self.assertEqual(self._req("POST", f"/api/sessions/{rm2['id']}/approvals/{ap2['id']}/decide", self.owner,
-                                   json={"decision": "approve"}).status_code, 200)

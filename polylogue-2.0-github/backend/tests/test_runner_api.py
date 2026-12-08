@@ -43,6 +43,19 @@ class RunnerDeviceTests(WorkbenchTestCase):
 
 
 class RunnerUserTests(WorkbenchTestCase):
+    def test_base_branch_must_be_a_valid_git_branch(self):
+        room, _ = self.room([self.agent(self.owner)], guests=(self.alice,))
+        self.ok("POST", room + "/start", self.owner)
+        device = self.ok("POST", "/api/runners", self.alice, json={"name": "Device"})
+        hello = fixture("hello_request")
+        self.client.post("/api/runner/v1/hello", headers={"X-Polylogue-Runner": device["token"]}, json=hello).raise_for_status()
+        spec = dict(runner_id=device["runner"]["id"], workspace_id=hello["workspaces"][0]["id"], prompt="x", driver="mock")
+        for bad in ("../main", "feature..x", "-main", "main.lock", "a b"):
+            refused = self.request("POST", room + "/agent-runs", self.alice, json=spec | dict(base_ref=bad))
+            self.assertEqual((refused.status_code, refused.json()["error"]["code"]), (400, "invalid_branch"), bad)
+        created = self.ok("POST", room + "/agent-runs", self.alice, json=spec | dict(base_ref="refs/heads/feature/x"))
+        self.assertEqual(created["base_ref"], "feature/x")
+
     def test_visibility_ownership_revocation_and_replay(self):
         room, _ = self.room([self.agent(self.owner)], guests=(self.alice, self.bob))
         self.ok("POST", room + "/start", self.owner)

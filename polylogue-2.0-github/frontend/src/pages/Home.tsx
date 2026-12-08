@@ -81,7 +81,7 @@ export function HomePage() {
                     </div>
                     <p className="rr-prev">{s.last_preview || '房间已就绪，点击进入协作工作台或等待室'}</p>
                     <div className="row rr-foot">
-                      <span>{s.member_count} 成员 · {s.agent_count} Agent{s.branch_count ? ` · ${s.branch_count} 分支` : ''}{s.file_count ? ` · ${s.file_count} 文件` : ''}</span>
+                      <span>{s.member_count} 成员 · {s.agent_count} Agent{s.file_count ? ` · ${s.file_count} 文件` : ''}</span>
                       <span className="sp" />
                       {budget != null && (
                         <span className="cost-inline mono">

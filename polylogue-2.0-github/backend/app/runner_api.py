@@ -357,7 +357,6 @@ async def create_agent_run(rid: str, aid: str, data: m.RunnerAgentRun, request: 
 
 
 def enqueue_run(rid, data, request, user, aid=None):
-    from .merge_verify import MergeBlocked, normalize_branch_ref
     from .workbench_api import require_active
     db, notices, instant = request.app.state.db, [], now()
     with db.transaction():
@@ -391,8 +390,8 @@ def enqueue_run(rid, data, request, user, aid=None):
             branch = previous["base_ref"]
         else:
             try:
-                branch = normalize_branch_ref(data.base_ref or room.get("base_branch") or "main").removeprefix("refs/heads/")
-            except MergeBlocked as exc:
+                branch = s.normalize_branch_ref(data.base_ref or room.get("base_branch") or "main").removeprefix("refs/heads/")
+            except ValueError as exc:
                 raise ApiError(400, "invalid_branch", "Invalid Git branch") from exc
         if sum(r["status"] in s.ACTIVE for r in runs) >= 3:
             raise ApiError(409, "too_many_runs", "Room already has three active runs")

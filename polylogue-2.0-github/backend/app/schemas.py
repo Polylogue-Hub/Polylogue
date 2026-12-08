@@ -6,8 +6,6 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2)]
-Mode = Literal["round", "pipe", "cross", "debate"]
-Duty = Literal["speaker", "summarizer", "planner", "executor", "reviewer", "answerer", "judge", "pro", "con"]
 Cost = Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
 Temperature = Annotated[float, Field(ge=0, le=1)]
 MaxChars = Annotated[int, Field(gt=0)]
@@ -142,18 +140,6 @@ class MemberPatch(Input):
             if getattr(self, key) is None:
                 raise ValueError(f"{key} 不能为空")
         return self
-
-
-class RoomInput(Input):
-    topic: Text
-    title: str | None = None
-    mode: Mode
-    ai_member_ids: list[Text]
-    human_user_ids: list[Text]
-    duties: dict[str, Duty] = Field(default_factory=dict)
-    rounds: Annotated[int, Field(ge=1, le=6)]
-    budget_cny: Cost
-    auto_start: bool
 
 
 class Hello(Input):

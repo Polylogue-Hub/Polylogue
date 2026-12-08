@@ -83,7 +83,7 @@ export interface Api {
   auditLogs(limit?: number): Promise<AuditLogItem[]>
   exportAuditLogs(format: 'json' | 'csv'): Promise<{ filename: string; content: string; mime: string }>
 
-  /* 用户级 WebSocket（跨设备审批同步、即时撤权、转让通知） */
+  /* 用户级 WebSocket（即时撤权、转让通知） */
   connectUser(opts: { onEvent(e: UserEvent): void; onStatus?(s: ConnStatus): void }): UserConnection
 }
 

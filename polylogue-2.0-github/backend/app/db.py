@@ -88,6 +88,7 @@ class Store:
             );
             CREATE INDEX IF NOT EXISTS audit_logs_at ON audit_logs(at);
             CREATE INDEX IF NOT EXISTS audit_logs_actor ON audit_logs(actor_id);
+            -- test_runs 是已删除的合并验证留下的表，保留以免改动已有数据，不再写入
             CREATE TABLE IF NOT EXISTS test_runs (
                 id TEXT PRIMARY KEY,
                 session_id TEXT NOT NULL,
@@ -312,62 +313,6 @@ class Store:
                 id=row[0], at=row[1], actor_id=row[2], actor_name=row[3], actor_role=row[4],
                 action=row[5], target_type=row[6], target_id=row[7],
                 detail=json.loads(row[8]), ip=row[9], device_name=row[10],
-            )
-            for row in rows
-        ]
-
-    @serialized
-    def put_test_run(self, run: dict):
-        self.conn.exec_driver_sql(
-            "INSERT INTO test_runs "
-            "(id,session_id,worktree_id,target_ref,source_ref,base_sha,head_sha,candidate_sha,"
-            "recipe,verdict,detail,tested_without_suite,created_by,created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-            "ON CONFLICT(id) DO UPDATE SET verdict=excluded.verdict, detail=excluded.detail",
-            (
-                run["id"], run["session_id"], run.get("worktree_id"), run["target_ref"], run["source_ref"],
-                run["base_sha"], run["head_sha"], run.get("candidate_sha"), run["recipe"], run["verdict"],
-                run["detail"], int(bool(run.get("tested_without_suite"))), run["created_by"], run["created_at"],
-            ),
-        )
-
-    @serialized
-    def get_test_run(self, run_id: str):
-        row = self.conn.exec_driver_sql(
-            "SELECT id,session_id,worktree_id,target_ref,source_ref,base_sha,head_sha,candidate_sha,"
-            "recipe,verdict,detail,tested_without_suite,created_by,created_at "
-            "FROM test_runs WHERE id=?",
-            (run_id,),
-        ).fetchone()
-        if not row:
-            return None
-        return dict(
-            id=row[0], session_id=row[1], worktree_id=row[2], target_ref=row[3], source_ref=row[4],
-            base_sha=row[5], head_sha=row[6], candidate_sha=row[7], recipe=row[8], verdict=row[9],
-            detail=row[10], tested_without_suite=bool(row[11]), created_by=row[12], created_at=row[13],
-        )
-
-    @serialized
-    def list_test_runs(self, session_id: str, worktree_id: str | None = None):
-        if worktree_id is None:
-            rows = self.conn.exec_driver_sql(
-                "SELECT id,session_id,worktree_id,target_ref,source_ref,base_sha,head_sha,candidate_sha,"
-                "recipe,verdict,detail,tested_without_suite,created_by,created_at "
-                "FROM test_runs WHERE session_id=? ORDER BY rowid DESC",
-                (session_id,),
-            ).fetchall()
-        else:
-            rows = self.conn.exec_driver_sql(
-                "SELECT id,session_id,worktree_id,target_ref,source_ref,base_sha,head_sha,candidate_sha,"
-                "recipe,verdict,detail,tested_without_suite,created_by,created_at "
-                "FROM test_runs WHERE session_id=? AND worktree_id=? ORDER BY rowid DESC",
-                (session_id, worktree_id),
-            ).fetchall()
-        return [
-            dict(
-                id=row[0], session_id=row[1], worktree_id=row[2], target_ref=row[3], source_ref=row[4],
-                base_sha=row[5], head_sha=row[6], candidate_sha=row[7], recipe=row[8], verdict=row[9],
-                detail=row[10], tested_without_suite=bool(row[11]), created_by=row[12], created_at=row[13],
             )
             for row in rows
         ]

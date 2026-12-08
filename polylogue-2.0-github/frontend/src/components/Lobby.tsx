@@ -254,8 +254,6 @@ export function Lobby({ session: s, myId, onSession }: Props) {
               <div className="rules">
                 <Rule on={policy.agents_open} disabled={!isOwner} onChange={(v) => setPolicy({ agents_open: v })}
                   title="开放调用" desc="成员可调用他人共享的 Agent，费用记在归属人名下" />
-                <Rule on={policy.agent_to_agent} disabled={!isOwner} onChange={(v) => setPolicy({ agent_to_agent: v })}
-                  title="Agent 间自动委托" desc="允许 @委托 子任务，最多 3 层" />
                 <Rule on={policy.memory_auto !== false} disabled={!isOwner} onChange={(v) => setPolicy({ memory_auto: v })}
                   title="共享记忆自动提炼" desc="自动提取架构约定，人工确认后入库" />
               </div>
