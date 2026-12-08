@@ -23,7 +23,6 @@ export function Layout() {
   const recent = sessions.slice(0, 8)
   const isAdmin = user?.role === 'owner' || user?.role === 'admin'
 
-  const reviewTodo = sessions.reduce((acc, s) => acc + (s.pending_approvals ?? 0), 0)
   const noticeBadge = unreadCount + (pendingTransfer?.to_user_id === user?.id ? 1 : 0)
 
   // 手机端软键盘弹出（输入框聚焦）时自动隐藏底部导航
@@ -43,8 +42,7 @@ export function Layout() {
 
   const title = p === '/' ? '任务'
     : inBench ? '协作工作台'
-      : p.startsWith('/reviews') ? '审阅'
-        : p.startsWith('/notifications') ? '通知'
+      : p.startsWith('/notifications') ? '通知'
           : p.startsWith('/admin/invites') ? '邀请码管理'
             : p.startsWith('/admin/members') ? '成员与角色'
               : p.startsWith('/admin/audit') ? '审计日志'
@@ -52,7 +50,6 @@ export function Layout() {
                   : p.startsWith('/transfer-owner') ? '主管理员转让'
                     : p.startsWith('/extensions') ? 'MCP 与技能'
                       : p.startsWith('/agents') ? '团队 Agent 池'
-                        : p.startsWith('/agent-map') ? 'Agent 地图'
                         : p.startsWith('/usage') ? '账单与用量' : '我的与设置'
 
   const showBottomNav = !inBench && !inputFocused
@@ -73,11 +70,6 @@ export function Layout() {
           <Icon name="home" size={18} />
           <span className="nav-lbl">任务</span>
         </NavLink>
-        <NavLink className="nav-item" to="/reviews" title="审阅" aria-label={reviewTodo > 0 ? `审阅，${reviewTodo} 项待办` : '审阅'}>
-          <Icon name="review" size={18} />
-          <span className="nav-lbl">审阅</span>
-          {reviewTodo > 0 && <span className="nav-badge warn">{reviewTodo}</span>}
-        </NavLink>
         <NavLink className="nav-item" to="/notifications" title="通知" aria-label={noticeBadge > 0 ? `通知，${noticeBadge} 条未读` : '通知'}>
           <Icon name="bell" size={18} />
           <span className="nav-lbl">通知</span>
@@ -86,10 +78,6 @@ export function Layout() {
         <NavLink className="nav-item" to="/agents" title="团队 Agent 池">
           <Icon name="agent" size={18} />
           <span className="nav-lbl">团队</span>
-        </NavLink>
-        <NavLink className="nav-item" to="/agent-map" title="Agent 地图 · 合并队列 · 2.2 路线图">
-          <Icon name="device" size={18} />
-          <span className="nav-lbl">地图</span>
         </NavLink>
         <NavLink className="nav-item rail-hide-item" to="/usage" title="账单与用量">
           <Icon name="chart" size={18} />
@@ -142,7 +130,6 @@ export function Layout() {
                 <span className="ellipsis">{s.title}</span>
                 {s.repo_name && <small className="ellipsis mono">{s.repo_name}</small>}
               </span>
-              {(s.pending_approvals ?? 0) > 0 && <span className="nav-badge warn" title="待审批">{s.pending_approvals}</span>}
               {s.busy && <span className="live" title="协作执行中" />}
             </NavLink>
           ))}
@@ -190,17 +177,12 @@ export function Layout() {
         <Outlet />
       </main>
 
-      {/* 手机端（<600px）四项底部导航：任务 / 审阅(待办数) / 通知(未读数) / 我的 */}
+      {/* 手机端（<600px）三项底部导航：任务 / 通知(未读数) / 我的 */}
       {showBottomNav && (
         <nav className="bnav" aria-label="底部主导航">
           <NavLink to="/" end className={({ isActive }) => (isActive ? 'on' : '')}>
             <Icon name="home" size={22} />
             <span>任务</span>
-          </NavLink>
-          <NavLink to="/reviews" className={({ isActive }) => (isActive ? 'on' : '')} aria-label={reviewTodo > 0 ? `审阅，${reviewTodo} 项待办` : '审阅'}>
-            <Icon name="review" size={22} />
-            <span>审阅</span>
-            {reviewTodo > 0 && <span className="cnt">{reviewTodo}</span>}
           </NavLink>
           <NavLink to="/notifications" className={({ isActive }) => (isActive ? 'on' : '')} aria-label={noticeBadge > 0 ? `通知，${noticeBadge} 条未读` : '通知'}>
             <Icon name="bell" size={22} />

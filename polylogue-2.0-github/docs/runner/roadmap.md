@@ -26,8 +26,8 @@
 | 1 | Runner 基础设施：注册、领取、执行、事件、提交到本机任务分支 | 完成（`e8c7d9b`） |
 | 2 | Git 权威流程：拉取基准、写交接文档、推送任务分支、给出拉取命令和 PR 链接、另一台电脑接手 | 完成（`a35ebed`），方案见 [phase2-plan.md](phase2-plan.md) |
 | 3 | 双 Agent 协作：成员自设角色（名称加分工说明）；在对话里 @Agent 发起运行；规划、执行、检测三步串在同一条任务分支上 | 完成（`ec410c4`），方案见 [phase3-plan.md](phase3-plan.md)，验收见 [review-phase3.md](review-phase3.md) |
-| 4 | 借用模型与共享记忆：Runner 用别的成员授权的 Model；共享记忆的读写查删接口，Agent 经 MCP 或 Memory API 调用 | 分两批。第一批共享记忆：完成，方案见 [phase4a-plan.md](phase4a-plan.md)。第二批借用模型：方案见 [phase4b-plan.md](phase4b-plan.md)，待实现 |
-| 5 | 界面分成 Work 区和 Chat 区；删除圆桌讨论、交叉验证、分布任务执行和复杂角色；整体集成测试 | 待规划 |
+| 4 | 借用模型与共享记忆：Runner 用别的成员授权的 Model；共享记忆的读写查删接口，Agent 经 MCP 或 Memory API 调用 | 分两批。第一批共享记忆：完成，方案见 [phase4a-plan.md](phase4a-plan.md)。第二批借用模型：实现完成（`44cec94`），C10 真实上游实测未通过、待修，方案见 [phase4b-plan.md](phase4b-plan.md)，验收见 [review-phase4b.md](review-phase4b.md) |
+| 5 | 界面分成 Work 区和 Chat 区；删除圆桌讨论、交叉验证、分布任务执行和复杂角色；整体集成测试 | 分两批：5A 分区与集成测试，5B 清理；方案见 [phase5-plan.md](phase5-plan.md) |
 
 阶段 3–5 的顺序是审查方的建议，负责人可以调整。
 

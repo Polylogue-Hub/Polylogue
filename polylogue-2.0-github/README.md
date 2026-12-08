@@ -38,7 +38,7 @@ Polylogue 把这个过程做成一个房间：
 
 | | 能力 | 说明 |
 |---|---|---|
-| 🧑‍🤝‍🧑 | **多人多 Agent 实时协作** | 直发、轮流讨论、流水线、交叉审阅、辩论等多种协作流；所有成员与 Agent 共享同一房间上下文 |
+| 🧑‍🤝‍🧑 | **房间分为 Work 和 Chat** | Work：@ 自己的 Runner Agent 在本机运行，推送任务分支和交接文档，其他成员「接着做」，可借用房间里的模型；Chat：成员聊天、传文件，@ 房间里的模型 Agent 让它回话 |
 | 🌿 | **任务分支与 Worktree 隔离** | 每个任务独立分支与工作副本，支持高风险审批、推送前审批、驳回 |
 | ✅ | **测过的提交 = 合入的提交** | 临时工作副本真实合并 → 跑房间配置的测试 → 原子推进主分支；审批绑定测试记录，重复提交幂等 |
 | 🔀 | **接口级意图声明** | 任务声明依赖（uses）与将改变（changes）的 OpenAPI 路径 / 字段 / 枚举；冲突对做"原版 / 仅 A / 仅 B / A+B"四组验证 |
@@ -46,9 +46,11 @@ Polylogue 把这个过程做成一个房间：
 | 🧠 | **共享记忆与结论过期** | 房间级架构约定、已确认决策；依赖变化时把旧结论标为"待复核" |
 | 👥 | **账号与两级管理员** | 用户名 + 密码登录、多设备会话、邀请码注册、主管理员 / 授权管理员权限矩阵、审计日志 |
 | 📱 | **移动端轻量工作站** | PWA 安装、三档断点、底部导航、44px 触控目标、离线草稿箱 |
-| 🐾 | **小波助手 Polly & Agent 地图** | 全局悬浮小助手（四态形象、内置 2.1 知识库、快捷操作与会议记录）+ `/agent-map` 设备节点/能力卡/合并队列与 2.2 路线图视图 |
+| 🐾 | **小波助手 Polly** | 全局悬浮小助手（四态形象、内置知识库、快捷操作与会议记录） |
 | 🔌 | **本地联通节点与双向 MCP** | `node/agent.py` 零三方依赖隔离执行；支持消费外部 HTTPS MCP 与暴露 `POST /api/mcp` 服务端接口 |
 | 💰 | **成本与额度治理** | 房间预算、单 Agent 月度额度、全量用量统计 |
+
+> 阶段 5A 起，任务分支与工作副本、合并验证、意图声明、借出验收、审阅、Agent 地图，以及圆桌、流水线、交叉验证、辩论等协作流不再出现在界面上，代码验证与合并交给 GitHub。对应的后端代码在阶段 5B 删除，见 [阶段 5 方案](docs/runner/phase5-plan.md)。
 
 ## 架构
 
@@ -174,9 +176,10 @@ pwsh desktop/Build-Setup.ps1 -Payload <payload.zip> -Output Polylogue-Setup.exe
 ## 测试
 
 ```bash
-cd backend && python -m pytest -q          # 50 passed
-cd node    && python -m unittest -q        # 3 passed
-cd frontend && npm run typecheck && npm run build
+cd backend  && python -m pytest -q          # 125 passed, 56 subtests passed
+cd runner   && python -m unittest -q        # 87 tests, 1 skipped
+cd node     && python -m unittest -q        # 3 passed
+cd frontend && npm run typecheck && npm run build && node --test tests/   # 6 passed
 ```
 
 ## 路线图

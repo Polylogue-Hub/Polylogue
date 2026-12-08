@@ -184,9 +184,8 @@ export function PollyAssistant({ withBottomNav, inBench, compact }: { withBottom
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  const reviewTodo = sessions.reduce((acc, s) => acc + (s.pending_approvals ?? 0), 0)
   const noticeBadge = unreadCount + (pendingTransfer?.to_user_id === user?.id ? 1 : 0)
-  const alertCount = reviewTodo + noticeBadge
+  const alertCount = noticeBadge
   const roomId = loc.pathname.startsWith('/s/') ? loc.pathname.slice(3).split('/')[0] : ''
   const roomTitle = sessions.find((s) => s.id === roomId)?.title ?? ''
 
@@ -246,8 +245,6 @@ export function PollyAssistant({ withBottomNav, inBench, compact }: { withBottom
       },
     })
     const list = [
-      go('/reviews', '打开审阅'),
-      go('/agent-map', '打开 Agent 地图'),
       go('/agents', '打开模型 / Agent 池'),
       go('/me', '打开我的与设置'),
       go('/notifications', '查看未读通知'),
@@ -278,7 +275,7 @@ export function PollyAssistant({ withBottomNav, inBench, compact }: { withBottom
     if (/(切换|换成|改成|打开|开启).*(深色|浅色|暗色|夜间|主题)|主题.*(切换|换)/.test(t)) return runAction(toggleTheme)
     if (/(打开|跳转|去|进入|看看|查看)/.test(t)) {
       const map: [RegExp, string][] = [
-        [/审阅|审批|待办/, '/reviews'], [/地图|节点|拓扑|租约/, '/agent-map'], [/模型|agent ?池|agent/, '/agents'],
+        [/模型|agent ?池|agent/, '/agents'],
         [/通知|未读/, '/notifications'], [/设置|我的|账号/, '/me'], [/用量|账单|费用/, '/usage'], [/mcp|技能|扩展/, '/extensions'],
       ]
       const hit = map.find(([re]) => re.test(t))
@@ -627,7 +624,6 @@ export function PollyAssistant({ withBottomNav, inBench, compact }: { withBottom
                     <button key={a.id} className="btn" onClick={() => { runAction(a.run); if (window.innerWidth < 600) setOpen(false) }}>
                       <Icon name={a.icon} size={14} /> {a.label}
                       {a.id === 'go:/notifications' && noticeBadge > 0 && <span className="nav-badge bad">{noticeBadge}</span>}
-                      {a.id === 'go:/reviews' && reviewTodo > 0 && <span className="nav-badge warn">{reviewTodo}</span>}
                     </button>
                   ))}
                 </div>

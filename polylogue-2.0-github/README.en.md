@@ -38,7 +38,7 @@ Polylogue turns that workflow into a shared room:
 
 | | Capability | Highlights |
 |---|---|---|
-| 🧑‍🤝‍🧑 | **Multi-User, Multi-Agent Collaboration** | Direct, Roundtable, Pipeline, Cross-Check, and Debate workflows; humans and Agents share one room context |
+| 🧑‍🤝‍🧑 | **Rooms Split into Work and Chat** | Work: @ your own Runner Agent to run on your machine, push a task branch with a handoff document, let others continue it, optionally with a borrowed room model. Chat: members talk, share files, and @ a model Agent for a reply |
 | 🌿 | **Task Branches & Isolated Worktrees** | Dedicated branch and worktree per task with high-risk command approval, pre-push gates, and one-click reject/merge |
 | ✅ | **Verified Merges (Tested Commit = Merged Commit)** | Real Git merge in a temporary worktree → run room test suite → atomic `git update-ref` / `--force-with-lease` publish with idempotent receipts |
 | 🔀 | **OpenAPI Intent Contracts & Conflict Pairs** | Declare `uses` / `changes` at path/field/enum granularity; run 4-cell (`base / A / B / A+B`) conflict-pair verification instead of `2^N` combinations |
@@ -46,9 +46,11 @@ Polylogue turns that workflow into a shared room:
 | 🧠 | **Shared Memory & Stale-Conclusion Alerts** | Room-level architecture conventions and confirmed decisions; review conclusions auto-flag as stale when dependent files/APIs change |
 | 👥 | **Full Account System & Two-Tier RBAC** | Self-chosen username + password (Argon2id), multi-device 30-day sliding sessions, owner / admin / member roles via unified `can()`, full audit log |
 | 📱 | **Mobile Lightweight Workstation (PWA)** | Installable PWA shell, 3 responsive breakpoints, bottom navigation, 44px touch targets, offline outbox with idempotency keys |
-| 🐾 | **Polly Assistant & Agent Map** | Global floating assistant (4-pose avatar, built-in 2.1 KB, safe shortcuts & meeting notes) + `/agent-map` topology, merge queue & v2.2 roadmap views |
+| 🐾 | **Polly Assistant** | Global floating assistant (4-pose avatar, built-in KB, safe shortcuts & meeting notes) |
 | 🔌 | **Local Node & Bidirectional MCP** | Pure-stdlib `node/agent.py` isolated execution; consumes remote HTTPS MCP tools and exposes `POST /api/mcp` server endpoint |
 | 💰 | **Cost & Quota Governance** | Room budgets, per-Agent monthly limits, full token and cost analytics |
+
+> Since phase 5A, task branches and worktrees, verified merges, intent contracts, lent verification, reviews, the Agent map and the Roundtable, Pipeline, Cross-Check and Debate workflows are no longer in the UI; code verification and merging move to GitHub. Their backend code is removed in phase 5B, see the [phase 5 plan](docs/runner/phase5-plan.md) (Chinese).
 
 ## Architecture
 
@@ -171,9 +173,10 @@ pwsh desktop/Build-Setup.ps1 -Payload <payload.zip> -Output Polylogue-2.1-Setup.
 ## Testing
 
 ```bash
-cd backend  && python -m pytest -q          # 50 passed
+cd backend  && python -m pytest -q          # 125 passed, 56 subtests passed
+cd runner   && python -m unittest -q        # 87 tests, 1 skipped
 cd node     && python -m unittest -q        # 3 passed
-cd frontend && npm run typecheck && npm run build
+cd frontend && npm run typecheck && npm run build && node --test tests/   # 6 passed
 ```
 
 ## Roadmap
