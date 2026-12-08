@@ -18,7 +18,7 @@ class PublishProtocolTests(WorkbenchTestCase):
         ident, headers = self.device(self.owner)
         reply = self.hello(headers, fixture("hello_request"))
         self.assertEqual(reply.status_code, 200, reply.text)
-        self.assertEqual(reply.json()["features"], ["publish", "tools"])
+        self.assertEqual(reply.json()["features"], ["publish", "tools", "model"])
         self.assertEqual(set(reply.json()), set(fixture("hello_response_publish")))
         self.assertEqual(reply.json()["limits"], fixture("hello_response")["limits"])
         stored = self.ok("GET", "/api/runners", self.owner)[0]
