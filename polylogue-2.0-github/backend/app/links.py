@@ -193,23 +193,17 @@ async def queue_task(room_id: str, data: Task, request: Request, user=Depends(cu
 
 
 @links.post("/links/poll")
-async def poll(request: Request, private_verify_ready: bool = False, x_polylogue_node: Annotated[str | None, Header()] = None):
-    from .private_verify import claim_private_verify_for_node
-
+async def poll(request: Request, x_polylogue_node: Annotated[str | None, Header()] = None):
     db = request.app.state.db
     link = authenticate_node(db, x_polylogue_node)
     with db.transaction():
         expire_tasks(db, link["room_id"])
         link["seen_at"] = now().isoformat()
-        link["private_verify_ready"] = private_verify_ready
         db.put("links", link["id"], link)
         for job in tasks(db, link["room_id"]):
             if job["agent_id"] == link["id"] and job["status"] == "queued":
                 set_status(db, job, "claimed")
                 return dict(job=job, verify_job=None)
-        verify_job = claim_private_verify_for_node(db, link) if private_verify_ready else None
-        if verify_job is not None:
-            return dict(job=None, verify_job=verify_job)
     return dict(job=None, verify_job=None)
 
 

@@ -7,6 +7,16 @@ from app.auth import ApiError
 from app.db import Store, now
 
 
+class BranchNameTests(TestCase):
+    def test_normalize_branch_ref(self):
+        self.assertEqual(s.normalize_branch_ref("main"), "refs/heads/main")
+        self.assertEqual(s.normalize_branch_ref(" refs/heads/feature/x "), "refs/heads/feature/x")
+        for bad in ("", "refs/heads/", "../main", "a..b", ".hidden", "end.", "a//b", "x.lock", "dir/x.lock/y",
+                    "/lead", "trail/", "-flag", "a/.b", "has space", "x" * 161):
+            with self.assertRaises(ValueError, msg=bad):
+                s.normalize_branch_ref(bad)
+
+
 class RunnerStateTests(TestCase):
     def setUp(self):
         self.db = Store(":memory:")

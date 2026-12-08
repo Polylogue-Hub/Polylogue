@@ -26,8 +26,6 @@ from .runner_api import RunnerHub, recycle, runner_router
 from .runner_gateway import router as runner_gateway_router
 from .links import links
 from .mcp_server import mcp_router
-from .private_verify import private_verify
-from .review_conclusions import reviews_router
 from .workbench_api import wb
 from .workbench_state import Workbench
 
@@ -117,8 +115,6 @@ def create_app(settings: Settings | None = None):
     app.include_router(api)
     app.include_router(links)
     app.include_router(mcp_router)
-    app.include_router(private_verify)
-    app.include_router(reviews_router)
     app.include_router(wb)
     return app
 

@@ -44,15 +44,6 @@ TOOLS = [
             "required": ["room_id"],
         },
     },
-    {
-        "name": "polylogue_list_reviews",
-        "description": "列出指定房间的审阅结论及是否需要复核（stale）状态。",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"room_id": {"type": "string", "description": "协作房间 ID"}},
-            "required": ["room_id"],
-        },
-    },
 ]
 
 
@@ -82,7 +73,6 @@ def _call_tool(state, user: dict, name: str, args: dict[str, Any]) -> Any:
                 "repo_url": r.get("repo_url") or "",
                 "base_branch": r.get("base_branch") or "main",
                 "budget_cny": r.get("budget_cny"),
-                "approval_mode": r.get("approval_mode"),
                 "updated_at": r.get("updated_at"),
             }
             for r in _visible_rooms(db, uid)
@@ -122,25 +112,6 @@ def _call_tool(state, user: dict, name: str, args: dict[str, Any]) -> Any:
             dict(id=item["id"], kind=item["kind"], content=item["content"], version=item.get("version", 1),
                  author=memory_author(item), updated_at=item["updated_at"])
             for item in items[:50]
-        ]
-
-    if name == "polylogue_list_reviews":
-        room_id = str(args.get("room_id") or "").strip()
-        room = db.get("wb_rooms", room_id)
-        if not room or not _is_room_member(room, uid):
-            raise ValueError("房间不存在或无权访问")
-        return [
-            {
-                "id": c["id"],
-                "text": c.get("text") or "",
-                "owner_id": c.get("owner_id"),
-                "status": c.get("status"),
-                "verified_sha": c.get("verified_sha"),
-                "stale_reason": c.get("stale_reason"),
-                "updated_at": c.get("updated_at"),
-            }
-            for c in db.list("review_conclusions")
-            if c.get("room_id") == room_id
         ]
 
     raise ValueError(f"未知 MCP 工具: {name}")

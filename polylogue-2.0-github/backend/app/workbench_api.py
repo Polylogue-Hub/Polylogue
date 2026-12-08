@@ -2,36 +2,18 @@ import asyncio
 import re
 import secrets
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from anyio import CancelScope
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import ValidationError, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 from .auth import (COOKIE, INVITE_ALPHABET, ApiError, current_user, effective_scheme, get_session, invite_expiry,
                    invite_is_expired, same_origin, verify_reauth)
 from .db import new_id, now
-from .intent_contract import (
-    diff_openapi_changes,
-    normalize_intent_list,
-    recompute_room_intent_alerts,
-    verify_conflict_pair,
-)
 from .links import purge_room_links
-from .merge_verify import (
-    MergeBlocked,
-    PushFailed,
-    RecheckRequired,
-    docker_recipe_runner,
-    ensure_mirror_repo,
-    normalize_branch_ref,
-    publish_verified,
-    run_is_fresh,
-    verify_candidate,
-)
 from .permissions import can, require_can, user_role
 from .schemas import InviteLifetime, ReauthInput
 from .workbench_accounts import all_accounts
@@ -44,7 +26,7 @@ from .workbench_memory import (
     memory_actor, memory_changed, memory_history, memory_item, memory_view, update_memory,
 )
 from .workbench_models import MODEL_ERRORS, ModelError, check_config, model_request, presets, test_model
-from .workbench_state import (ACTIVE, COLORS, DEFAULT_POLICY, approval_view, can_call_agent, can_decide_approval, derive_repo_name,
+from .workbench_state import (ACTIVE, COLORS, DEFAULT_POLICY, can_call_agent, derive_repo_name,
                               missing, public, safe_repo_url, session_policy, stamp, visible)
 from .workbench_tools import HttpMcp
 
@@ -56,9 +38,6 @@ Key = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_
 FanGroupId = Annotated[int, Field(strict=True, gt=0, le=1_000_000)]
 # 只剩自由协作。旧帖子里的 round、pipe、cross、debate 照常读出，新帖不再接受。
 Flow = Literal["direct"]
-ApprovalMode = Literal["none", "risky_and_push", "every_command"]
-BranchStatus = Literal["active", "review", "merged"]
-ApprovalDecision = Literal["approve", "reject", "once"]
 BudgetValue = Annotated[float, Field(ge=0, le=1_000_000)]
 
 
@@ -115,7 +94,6 @@ class SessionCreate(Input):
     repo_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
     base_branch: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] = "main"
     budget_cny: BudgetValue | None = 100.0
-    approval_mode: ApprovalMode = "risky_and_push"
 
 
 class SessionPatch(Input):
@@ -124,8 +102,6 @@ class SessionPatch(Input):
     repo_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] | None = None
     base_branch: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None
     budget_cny: BudgetValue | None = None
-    approval_mode: ApprovalMode | None = None
-    active_branch_id: Ident | None = None
 
 
 class LobbyAgents(Input):
@@ -144,104 +120,6 @@ class PolicyPatch(Input):
     agents_open: bool | None = None
     context: Literal["memory", "recent", "full"] | None = None
     memory_auto: bool | None = None
-    isolated_worktree: bool | None = None
-    approval_mode: ApprovalMode | None = None
-
-
-class BranchCreate(Input):
-    branch_id: Ident | None = None
-    title: Name | None = None
-    branch_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] | None = None
-    base_branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
-    status: BranchStatus = "active"
-    switch: bool = True
-
-
-class BranchPatch(Input):
-    title: Name | None = None
-    branch_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] | None = None
-    status: BranchStatus | None = None
-    switch: bool | None = None
-
-
-class WorktreeUpsert(Input):
-    agent_id: Ident | None = None
-    agent_name: Name | None = None
-    branch_id: Ident | None = None
-    worktree_branch: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
-    base_branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
-    status: Literal["coding", "review", "idle"] = "coding"
-    files_changed: Annotated[int, Field(ge=0, le=10000)] = 0
-    additions: Annotated[int, Field(ge=0, le=1_000_000)] = 0
-    deletions: Annotated[int, Field(ge=0, le=1_000_000)] = 0
-    commits_ahead: Annotated[int, Field(ge=0, le=10000)] = 0
-    ci_status: Literal["none", "running", "passed", "failed"] = "none"
-    conflict_status: Literal["clean", "conflict"] = "clean"
-    diff_preview: Annotated[str, StringConstraints(max_length=20000)] = ""
-    intent_uses: list[str] | None = None
-    intent_changes: list[str] | None = None
-
-
-class WorktreeIntentPatch(Input):
-    uses: list[str] = Field(default_factory=list, max_length=100)
-    changes: list[str] = Field(default_factory=list, max_length=100)
-
-
-class OpenApiDiffInput(Input):
-    before: dict
-    after: dict
-
-
-class ComboVerifyInput(Input):
-    worktree_a_id: Ident
-    worktree_b_id: Ident
-    fetch: bool = False
-    test_command: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
-
-
-class WorktreeAction(Input):
-    confirm_password: Annotated[str, StringConstraints(max_length=64)] | None = None
-    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
-    run_id: Ident | None = None
-    approval_id: Ident | None = None
-    push_remote: bool | None = None
-
-
-class MirrorConfig(Input):
-    remote_url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)] | None = None
-    test_command: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
-    push_enabled: bool | None = None
-
-
-class VerifyWorktreeInput(Input):
-    fetch: bool = True
-    test_command: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
-
-
-HIGH_RISK_APPROVAL_KINDS = frozenset({"git_merge", "git_push", "delete", "budget_increase"})
-
-
-class ApprovalCreate(Input):
-    kind: Literal["git_push", "git_merge", "delete", "budget_increase", "shell_command", "file_edit", "other"] = "shell_command"
-    risk: Literal["low", "medium", "high"] = "high"
-    title: Name
-    command: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
-    detail: Annotated[str, StringConstraints(max_length=4000)] = ""
-    agent_id: Ident | None = None
-    agent_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None
-    node_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None
-    branch_id: Ident | None = None
-    task_id: Ident | None = None
-    worktree_id: Ident | None = None
-    run_id: Ident | None = None
-    require_reauth: bool = False
-
-
-class ApprovalDecide(Input):
-    decision: ApprovalDecision
-    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
-    confirm_password: str | None = None
-    passkey_assertion: dict | None = None
 
 
 MemoryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)]
@@ -316,6 +194,7 @@ class Post(Input):
     agent_ids: list[Ident] = Field(max_length=12)
     attachments: list[Attachment] = Field(max_length=12)
     handoff_task_id: Ident | None = None
+    # 任务分支已删除；离线发件箱里旧版本留下的请求可能还带着它，接受后忽略
     branch_id: Ident | None = None
     client_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None
 
@@ -340,11 +219,6 @@ def agent_changed(state, agent):
     for room in state.db.list("wb_rooms"):
         if agent["id"] in room["agent_states"]:
             state.changed(room)
-
-
-def slug_branch(title):
-    slug = re.sub(r"[^a-zA-Z0-9]+", "-", title.lower()).strip("-")[:36]
-    return f"feat/{slug}" if slug else f"feat/task-{secrets.token_hex(2)}"
 
 
 @wb.get("/api/providers")
@@ -728,18 +602,7 @@ async def create_session(data: SessionCreate, user=Depends(current_user), state=
     if data.repo_url and not safe_repo_url(data.repo_url):
         raise ApiError(400, "invalid_repo", "仓库地址必须有效且不含认证凭据或查询参数")
     repo_name = data.repo_name or derive_repo_name(data.repo_url)
-    default_branch = dict(
-        id=new_id("br"),
-        session_id=rid,
-        title=data.title or "主开发任务",
-        branch_name=slug_branch(data.title or "main-task"),
-        base_branch=data.base_branch,
-        status="active",
-        created_by=uid,
-        created_at=now_iso,
-        updated_at=now_iso,
-    )
-    policy = {**DEFAULT_POLICY, "approval_mode": data.approval_mode}
+    policy = dict(DEFAULT_POLICY)
     room = dict(
         id=rid, title=data.title or "新合作房间",
         owner_id=uid, space="team", member_ids=[uid], agent_states={}, updated_at=now_iso,
@@ -747,8 +610,6 @@ async def create_session(data: SessionCreate, user=Depends(current_user), state=
         repo_name=repo_name,
         base_branch=data.base_branch,
         budget_cny=data.budget_cny,
-        approval_mode=data.approval_mode,
-        active_branch_id=default_branch["id"],
         joined_at={uid: now_iso},
         phase="lobby",
         policy=policy,
@@ -757,7 +618,6 @@ async def create_session(data: SessionCreate, user=Depends(current_user), state=
     )
     with state.db.transaction():
         state.db.put("wb_rooms", rid, room)
-        state.db.put("wb_branches", default_branch["id"], default_branch)
     return state.session(room, uid)
 
 
@@ -854,8 +714,6 @@ async def patch_policy(rid: str, data: PolicyPatch, user=Depends(current_user), 
     state.own_room(room, uid)
     changes = data.model_dump(exclude_none=True)
     room["policy"] = {**session_policy(room), **changes}
-    if "approval_mode" in changes and changes["approval_mode"] is not None:
-        room["approval_mode"] = changes["approval_mode"]
     return save_session(state, room, uid)
 
 
@@ -874,38 +732,6 @@ async def start_session(rid: str, user=Depends(current_user), state=Depends(work
     room["updated_at"] = instant
     with state.db.transaction():
         state.db.put("wb_rooms", rid, room)
-        if session_policy(room)["isolated_worktree"] and not state.rows("wb_worktrees", rid):
-            users = {u["id"]: u["name"] for u in state.db.list("users")}
-            for aid in selected:
-                ag = state.db.get("wb_agents", aid)
-                if not ag:
-                    continue
-                slug = re.sub(r"[^a-zA-Z0-9]+", "-", ag["name"].lower()).strip("-")[:24] or aid[-4:]
-                wt = dict(
-                    id=new_id("wt"),
-                    session_id=rid,
-                    branch_id=room.get("active_branch_id"),
-                    agent_id=aid,
-                    agent_name=ag["name"],
-                    agent_color=ag["color"],
-                    owner_id=ag["owner_id"],
-                    owner_name=users.get(ag["owner_id"], "成员"),
-                    worktree_branch=f"wt/{slug}-{aid[-8:]}",
-                    base_branch=room.get("base_branch") or "main",
-                    status="idle",
-                    files_changed=0,
-                    additions=0,
-                    deletions=0,
-                    commits_ahead=0,
-                    ci_status="none",
-                    conflict_status="clean",
-                    diff_preview="",
-                    review_note=None,
-                    updated_by=uid,
-                    created_at=instant,
-                    updated_at=instant,
-                )
-                state.db.put("wb_worktrees", wt["id"], wt)
     state.send(rid, lambda viewer: state.snapshot(room, viewer))
     return state.session(room, uid)
 
@@ -920,776 +746,14 @@ async def update_session(rid: str, data: SessionPatch, user=Depends(current_user
     uid = user["id"]
     room = state.room(rid, uid)
     changes = data.model_dump(exclude_unset=True)
-    # 切换分支允许成员操作，其余房间元数据修改仅限房主
-    if set(changes) - {"active_branch_id"}:
-        state.own_room(room, uid)
-    if "active_branch_id" in changes and changes["active_branch_id"]:
-        branch = state.db.get("wb_branches", changes["active_branch_id"])
-        if not branch or branch["session_id"] != rid:
-            raise ApiError(404, "branch_not_found", "任务分支不存在")
+    state.own_room(room, uid)
     if changes.get("repo_url") and not safe_repo_url(changes["repo_url"]):
         raise ApiError(400, "invalid_repo", "仓库地址必须有效且不含认证凭据或查询参数")
     if changes.get("repo_url") is not None and changes.get("repo_name") is None:
         changes["repo_name"] = derive_repo_name(changes["repo_url"])
-    if "approval_mode" in changes and changes["approval_mode"] is not None:
-        room["policy"] = {**session_policy(room), "approval_mode": changes["approval_mode"]}
     room.update({k: v for k, v in changes.items() if v is not None or k == "budget_cny"})
     return save_session(state, room, uid)
 
-
-# ==================== 任务分支管理 ====================
-
-def branch_for(state, room, bid):
-    branch = state.db.get("wb_branches", bid)
-    if not branch or branch["session_id"] != room["id"]:
-        raise ApiError(404, "branch_not_found", "任务分支不存在")
-    return branch
-
-
-def manage_branch(room, branch, uid):
-    if uid not in {room["owner_id"], branch["created_by"]}:
-        raise ApiError(403, "forbidden", "只有房主或创建者可以修改任务分支")
-
-
-@wb.get("/api/sessions/{rid}/branches")
-async def list_branches(rid: str, user=Depends(current_user), state=Depends(work)):
-    room = state.room(rid, user["id"])
-    return dict(active_branch_id=room.get("active_branch_id"), branches=state.branches(rid))
-
-
-@wb.post("/api/sessions/{rid}/branches", status_code=201)
-async def create_or_switch_branch(rid: str, data: BranchCreate, user=Depends(current_user), state=Depends(work)):
-    uid = user["id"]
-    room = state.room(rid, uid)
-    instant = stamp()
-    if data.branch_id:
-        branch = branch_for(state, room, data.branch_id)
-        changes = data.model_dump(include={"title", "branch_name", "status"}, exclude_unset=True, exclude_none=True)
-        if changes:
-            manage_branch(room, branch, uid)
-        with state.db.transaction():
-            if changes:
-                branch.update(changes, updated_at=instant)
-                state.db.put("wb_branches", branch["id"], branch)
-            if data.switch:
-                room.update(active_branch_id=branch["id"], updated_at=instant)
-                state.db.put("wb_rooms", rid, room)
-        state.send(rid, dict(type="branches", active_branch_id=room.get("active_branch_id"), branches=state.branches(rid)))
-        state.changed(room)
-        return public(branch)
-
-    if not data.title:
-        raise ApiError(400, "invalid_branch", "请填写任务分支名称")
-    branch = dict(
-        id=new_id("br"),
-        session_id=rid,
-        title=data.title,
-        branch_name=data.branch_name or slug_branch(data.title),
-        base_branch=data.base_branch or room.get("base_branch") or "main",
-        status=data.status,
-        created_by=uid,
-        created_at=instant,
-        updated_at=instant,
-    )
-    with state.db.transaction():
-        state.db.put("wb_branches", branch["id"], branch)
-        if data.switch:
-            room["active_branch_id"] = branch["id"]
-            room["updated_at"] = instant
-            state.db.put("wb_rooms", rid, room)
-    state.record_event(room, "branch_created", f"{user['name']} 创建任务分支 {branch['title']}（{branch['branch_name']}）",
-                       uid, user["name"], dict(branch_id=branch["id"]))
-    state.send(rid, dict(type="branches", active_branch_id=room.get("active_branch_id"), branches=state.branches(rid)))
-    state.changed(room)
-    return public(branch)
-
-
-@wb.patch("/api/sessions/{rid}/branches/{bid}")
-async def patch_branch(rid: str, bid: str, data: BranchPatch, user=Depends(current_user), state=Depends(work)):
-    uid = user["id"]
-    room = state.room(rid, uid)
-    branch = branch_for(state, room, bid)
-    changes = data.model_dump(exclude_none=True)
-    switch = changes.pop("switch", False)
-    if changes:
-        manage_branch(room, branch, uid)
-    instant = stamp()
-    with state.db.transaction():
-        if changes:
-            branch.update(changes, updated_at=instant)
-            state.db.put("wb_branches", bid, branch)
-        if switch:
-            room.update(active_branch_id=bid, updated_at=instant)
-            state.db.put("wb_rooms", rid, room)
-    state.send(rid, dict(type="branches", active_branch_id=room.get("active_branch_id"), branches=state.branches(rid)))
-    state.changed(room)
-    return public(branch)
-
-
-# ==================== Worktree 管理 ====================
-
-@wb.get("/api/sessions/{rid}/worktrees")
-async def list_worktrees(rid: str, user=Depends(current_user), state=Depends(work)):
-    state.room(rid, user["id"])
-    return state.worktrees(rid)
-
-
-def room_agent(state, room, aid, uid):
-    if not aid:
-        return None
-    agent = state.db.get("wb_agents", aid)
-    if not agent or aid not in room["agent_states"] or agent["owner_id"] not in room["member_ids"]:
-        raise missing()
-    if uid not in {agent["owner_id"], room["owner_id"]}:
-        raise ApiError(403, "forbidden", "只有房主或 Agent 归属人可以登记该 Agent 的记录")
-    return agent
-
-
-@wb.post("/api/sessions/{rid}/worktrees", status_code=201)
-async def upsert_worktree(rid: str, data: WorktreeUpsert, user=Depends(current_user), state=Depends(work)):
-    uid = user["id"]
-    room = require_active(state.room(rid, uid))
-    agent = room_agent(state, room, data.agent_id, uid)
-    if data.branch_id:
-        branch_for(state, room, data.branch_id)
-    owner_id = agent["owner_id"] if agent else uid
-    owner = state.db.get("users", owner_id)
-    instant = stamp()
-    existing = next((w for w in state.rows("wb_worktrees", rid) if w["worktree_branch"] == data.worktree_branch), None)
-    if existing:
-        manage_worktree(state, room, existing["id"], uid)
-        if existing["status"] == "merged" or (data.agent_id and data.agent_id != existing.get("agent_id")):
-            raise ApiError(409, "worktree_closed", "已合并的 Worktree 或其归属不能修改")
-        changes = data.model_dump(exclude_unset=True, include={
-            "status", "files_changed", "additions", "deletions", "commits_ahead",
-            "ci_status", "conflict_status", "diff_preview",
-        })
-        if data.intent_uses is not None:
-            changes["intent_uses"] = normalize_intent_list(data.intent_uses)
-        if data.intent_changes is not None:
-            changes["intent_changes"] = normalize_intent_list(data.intent_changes)
-        if changes.get("status") and existing["status"] == "rejected":
-            existing.update(rejected_by=None, rejected_by_name=None, review_note=None)
-        existing.update(changes, updated_by=uid, updated_at=instant)
-        wt = existing
-    else:
-        wt = dict(
-            id=new_id("wt"),
-            session_id=rid,
-            branch_id=data.branch_id or room.get("active_branch_id"),
-            agent_id=data.agent_id,
-            agent_name=agent["name"] if agent else data.agent_name or "Agent",
-            agent_color=agent["color"] if agent else "#4a73d9",
-            owner_id=owner_id,
-            owner_name=owner["name"] if owner else user["name"],
-            worktree_branch=data.worktree_branch,
-            base_branch=data.base_branch or room.get("base_branch") or "main",
-            status=data.status,
-            files_changed=data.files_changed,
-            additions=data.additions,
-            deletions=data.deletions,
-            commits_ahead=data.commits_ahead,
-            ci_status=data.ci_status,
-            conflict_status=data.conflict_status,
-            diff_preview=data.diff_preview,
-            intent_uses=normalize_intent_list(data.intent_uses),
-            intent_changes=normalize_intent_list(data.intent_changes),
-            intent_alerts=[],
-            review_note=None,
-            updated_by=uid,
-            created_at=instant,
-            updated_at=instant,
-        )
-    state.write("wb_worktrees", wt)
-    if data.intent_uses is not None or data.intent_changes is not None:
-        _sync_room_intent_conflicts(state, room, uid, user["name"])
-        wt = state.db.get("wb_worktrees", wt["id"]) or wt
-    state.send(rid, dict(type="worktree", worktree=public(wt)))
-    state.changed(room)
-    return public(wt)
-
-
-def _sync_room_intent_conflicts(state, room: dict, actor_id: str, actor_name: str) -> list[dict]:
-    rid = room["id"]
-    instant = stamp()
-    all_wts = state.rows("wb_worktrees", rid)
-    changed_wts, pairs = recompute_room_intent_alerts(all_wts, instant)
-    if changed_wts:
-        with state.db.transaction():
-            for w in changed_wts:
-                state.db.put("wb_worktrees", w["id"], w)
-        for w in changed_wts:
-            state.send(rid, dict(type="worktree", worktree=public(w)))
-    if pairs:
-        event_payload = dict(type="intent_conflict", session_id=rid, conflicts=pairs)
-        state.send(rid, event_payload)
-        wts_by_id = {w["id"]: w for w in all_wts}
-        for pair in pairs:
-            for key in ("worktree_a_id", "worktree_b_id"):
-                owner = (wts_by_id.get(pair[key]) or {}).get("owner_id")
-                if owner:
-                    state.notify_user(owner, event_payload)
-        state.record_event(
-            room,
-            "intent_conflict",
-            f"检测到 {len(pairs)} 组接口意图声明冲突",
-            actor_id,
-            actor_name,
-            dict(conflict_pairs=[(p["worktree_a_id"], p["worktree_b_id"]) for p in pairs]),
-        )
-    return pairs
-
-
-@wb.put("/api/sessions/{rid}/worktrees/{wid}/intent")
-async def update_worktree_intent(rid: str, wid: str, data: WorktreeIntentPatch,
-                                 user=Depends(current_user), state=Depends(work)):
-    uid = user["id"]
-    room = state.room(rid, uid)
-    wt = manage_worktree(state, room, wid, uid)
-    uses = normalize_intent_list(data.uses)
-    changes = normalize_intent_list(data.changes)
-    wt.update(intent_uses=uses, intent_changes=changes, updated_by=uid, updated_at=stamp())
-    state.write("wb_worktrees", wt)
-    pairs = _sync_room_intent_conflicts(state, room, uid, user["name"])
-    # Also trigger WP6 API-based stale review check if this worktree declares API changes.
-    if changes:
-        from .review_conclusions import evaluate_stale_conclusions
-
-        mirror = _room_mirror(room)
-        evaluate_stale_conclusions(
-            state,
-            room,
-            new_sha=wt.get("tested_sha") or wt.get("last_head_sha") or "HEAD",
-            repo=mirror,
-            changed_apis=changes,
-        )
-    wt = state.db.get("wb_worktrees", wid) or wt
-    state.send(rid, dict(type="worktree", worktree=public(wt)))
-    return dict(worktree=public(wt), conflicts=pairs)
-
-
-@wb.post("/api/sessions/{rid}/openapi-diff", openapi_extra={
-    "requestBody": {"required": True, "content": {"application/json": {"schema": OpenApiDiffInput.model_json_schema()}}}
-})
-async def openapi_diff_api(rid: str, request: Request, user=Depends(current_user), state=Depends(work)):
-    state.room(rid, user["id"])
-    body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > 8 * 1024 * 1024:
-            raise ApiError(413, "spec_too_large", "两份 OpenAPI 文档合计不能超过 8 MiB")
-        body.extend(chunk)
-    try:
-        data = OpenApiDiffInput.model_validate_json(body)
-        items = diff_openapi_changes(data.before, data.after)
-    except (ValidationError, TypeError, AttributeError, RecursionError):
-        raise ApiError(400, "invalid_spec", "OpenAPI 文档格式无效") from None
-    return dict(changes=items, refs=list(dict.fromkeys(item["ref"] for item in items)))
-
-
-@wb.post("/api/sessions/{rid}/worktrees/combo-verify")
-async def combo_verify_worktrees(rid: str, data: ComboVerifyInput, user=Depends(current_user), state=Depends(work)):
-    uid = user["id"]
-    room = state.room(rid, uid)
-    wt_a = state.db.get("wb_worktrees", data.worktree_a_id)
-    wt_b = state.db.get("wb_worktrees", data.worktree_b_id)
-    if not wt_a or wt_a["session_id"] != rid or not wt_b or wt_b["session_id"] != rid:
-        raise ApiError(404, "worktree_not_found", "Worktree 不存在")
-    mirror = _room_mirror(room)
-    if not mirror:
-        raise ApiError(400, "mirror_not_configured", "当前房间尚未配置服务器端镜像仓库")
-    cmd = data.test_command if data.test_command is not None else room.get("test_command", "")
-    try:
-        report = await asyncio.to_thread(
-            verify_conflict_pair,
-            mirror,
-            session_id=rid,
-            wt_a=wt_a,
-            wt_b=wt_b,
-            base_branch=room.get("base_branch") or "main",
-            test_command=cmd,
-            runner=_recipe_runner(state),
-            created_by=uid,
-            fetch=data.fetch,
-        )
-    except MergeBlocked as exc:
-        raise ApiError(409, exc.code, exc.message) from None
-    state.write("wb_combo_runs", report)
-    state.send(rid, dict(type="combo_verification", combo_run=report))
-    state.record_event(
-        room,
-        "combo_verified",
-        f"四组合验证完成：{wt_a['worktree_branch']} + {wt_b['worktree_branch']}"
-        + ("（发现组合失效）" if report["interaction_failure"] else ""),
-        uid,
-        user["name"],
-        dict(combo_id=report["id"], interaction_failure=report["interaction_failure"]),
-    )
-    return report
-
-
-@wb.get("/api/sessions/{rid}/combo-runs")
-async def list_combo_runs(rid: str, user=Depends(current_user), state=Depends(work)):
-    state.room(rid, user["id"])
-    return list(reversed(state.rows("wb_combo_runs", rid)))
-
-
-def manage_worktree(state, room, wid, uid):
-    wt = state.db.get("wb_worktrees", wid)
-    if not wt or wt["session_id"] != room["id"]:
-        raise ApiError(404, "worktree_not_found", "Worktree 不存在")
-    if uid not in {room["owner_id"], wt.get("owner_id")}:
-        raise ApiError(403, "forbidden", "只有房主或该 Agent 的归属人可以执行合并或退回")
-    return wt
-
-
-def _room_mirror(room: dict) -> Path | None:
-    raw = room.get("mirror_repo_path")
-    if not raw:
-        return None
-    p = Path(raw)
-    return p if p.exists() else None
-
-
-def _recipe_runner(state):
-    if state.test_runner is not None:
-        return state.test_runner
-    return docker_recipe_runner(
-        image=state.settings.sandbox_image,
-        memory=state.settings.sandbox_memory,
-        timeout=max(state.settings.sandbox_timeout, 60),
-    )
-
-
-@wb.post("/api/sessions/{rid}/repo/mirror")
-async def configure_room_mirror(rid: str, data: MirrorConfig, user=Depends(current_user), state=Depends(work)):
-    uid = user["id"]
-    room = state.room(rid, uid)
-    if room["owner_id"] != uid and user_role(user) != "owner":
-        raise ApiError(403, "forbidden", "只有房主或主管理员可以配置服务器端镜像仓库")
-    remote = data.remote_url if data.remote_url is not None else room.get("repo_url", "")
-    if remote:
-        is_local = Path(remote).is_absolute() or remote.startswith(("file://", "./", "../"))
-        if state.settings.fake and not is_local and not safe_repo_url(remote):
-            is_local = Path(remote).is_dir()
-        if is_local:
-            if not state.settings.fake or user_role(user) != "owner" or not Path(remote).is_dir():
-                raise ApiError(400, "invalid_repo", "本地仓库路径无效")
-        elif remote.startswith("-") or not safe_repo_url(remote):
-            raise ApiError(400, "invalid_repo", "仓库地址必须有效且不含认证凭据或查询参数")
-        try:
-            mirror_path = await asyncio.to_thread(ensure_mirror_repo, state.data, rid, remote)
-        except Exception as exc:
-            raise ApiError(400, "mirror_init_failed", f"初始化镜像仓库失败：{exc}") from None
-        room["mirror_repo_path"] = str(mirror_path)
-        room["mirror_remote_url"] = remote
-        if not is_local and not room.get("repo_url"):
-            room["repo_url"] = remote
-            room["repo_name"] = derive_repo_name(remote)
-    if data.test_command is not None:
-        room["test_command"] = data.test_command
-    if data.push_enabled is not None:
-        room["push_enabled"] = bool(data.push_enabled)
-    return save_session(state, room, uid)
-
-
-@wb.get("/api/sessions/{rid}/test-runs")
-async def list_test_runs(rid: str, worktree_id: str | None = None, user=Depends(current_user), state=Depends(work)):
-    state.room(rid, user["id"])
-    return state.db.list_test_runs(rid, worktree_id=worktree_id)
-
-
-@wb.post("/api/sessions/{rid}/worktrees/{wid}/verify")
-async def verify_worktree_api(rid: str, wid: str, data: VerifyWorktreeInput | None = None,
-                              user=Depends(current_user), state=Depends(work)):
-    uid = user["id"]
-    room = state.room(rid, uid)
-    wt = state.db.get("wb_worktrees", wid)
-    if not wt or wt["session_id"] != rid:
-        raise ApiError(404, "worktree_not_found", "Worktree 不存在")
-    mirror = _room_mirror(room)
-    if not mirror:
-        raise ApiError(400, "mirror_not_configured", "当前房间尚未配置服务器端镜像仓库")
-    cmd = data.test_command if (data and data.test_command is not None) else room.get("test_command", "")
-    do_fetch = bool(data.fetch) if data else True
-    try:
-        run = await asyncio.to_thread(
-            verify_candidate,
-            mirror,
-            state.db,
-            session_id=rid,
-            target_branch=wt.get("base_branch") or room.get("base_branch") or "main",
-            source_branch=wt["worktree_branch"],
-            worktree_id=wid,
-            test_command=cmd,
-            runner=_recipe_runner(state),
-            created_by=uid,
-            fetch=do_fetch,
-        )
-    except MergeBlocked as exc:
-        raise ApiError(409, exc.code, exc.message) from None
-    except Exception as exc:
-        raise ApiError(500, "verify_failed", f"验证执行失败：{exc}") from None
-
-    instant = stamp()
-    ci_map = {"passed": "passed", "failed": "failed", "conflict": "failed"}
-    wt.update(
-        tested_sha=run.get("candidate_sha"),
-        last_run_id=run["id"],
-        last_head_sha=run["head_sha"],
-        last_base_sha=run["base_sha"],
-        ci_status=ci_map.get(run["verdict"], "failed"),
-        conflict_status="conflict" if run["verdict"] == "conflict" else "clean",
-        tested_without_suite=run["tested_without_suite"],
-        updated_by=uid,
-        updated_at=instant,
-    )
-    state.write("wb_worktrees", wt)
-    state.record_event(
-        room,
-        "worktree_verified",
-        f"验证 {wt['worktree_branch']}：{run['verdict']}" + ("（未跑测试）" if run["tested_without_suite"] else ""),
-        uid,
-        user["name"],
-        dict(worktree_id=wid, run_id=run["id"], verdict=run["verdict"], candidate_sha=run.get("candidate_sha")),
-    )
-    state.send(rid, dict(type="worktree", worktree=public(wt)))
-    state.send(rid, dict(type="test_run", test_run=run))
-    # Hook for WP6 stale review conclusion detection (if module present)
-    if hasattr(state, "on_candidate_verified"):
-        state.on_candidate_verified(room, wt, run, mirror)
-    state.changed(room)
-    return dict(test_run=run, worktree=public(wt))
-
-
-@wb.post("/api/sessions/{rid}/worktrees/{wid}/merge")
-async def merge_worktree(rid: str, wid: str, data: WorktreeAction | None = None,
-                         user=Depends(current_user), state=Depends(work)):
-    uid = user["id"]
-    room = state.room(rid, uid)
-    wt = manage_worktree(state, room, wid, uid)
-    mirror = _room_mirror(room)
-
-    if mirror is not None:
-        # Real Git verified merge path (Innovation A)
-        if wt["status"] == "rejected":
-            raise ApiError(409, "worktree_not_ready", "已退回的 Worktree 不能合并")
-        run_id = (data.run_id if data and data.run_id else None) or wt.get("last_run_id")
-        if data and data.approval_id:
-            ap = state.db.get("wb_approvals", data.approval_id)
-            if not ap or ap["session_id"] != rid:
-                raise ApiError(404, "approval_not_found", "审批项不存在")
-            if ap["status"] not in {"approved", "once"}:
-                raise ApiError(409, "approval_not_approved", "合并审批尚未批准")
-            if ap.get("kind") != "git_merge" or ap.get("worktree_id") != wid or not ap.get("run_id"):
-                raise ApiError(409, "approval_mismatch", "审批授权与工作副本或验证记录不匹配")
-            if run_id and run_id != ap["run_id"]:
-                raise ApiError(409, "run_mismatch", "指定的验证记录与审批绑定的 run_id 不一致")
-            run_id = ap["run_id"]
-        if not run_id:
-            raise ApiError(409, "verification_required", "配置了服务器仓库的房间必须先通过合并验证再合入")
-        run = state.db.get_test_run(run_id)
-        if not run or run["session_id"] != rid:
-            raise ApiError(404, "test_run_not_found", "测试验证记录不存在")
-        expected_base = wt.get("base_branch") or room.get("base_branch") or "main"
-        if (run.get("worktree_id") != wid
-                or run["source_ref"] != normalize_branch_ref(wt["worktree_branch"])
-                or run["target_ref"] != normalize_branch_ref(expected_base)):
-            raise ApiError(409, "run_mismatch", "验证记录与工作副本不匹配")
-        if not (data and data.approval_id):
-            verify_reauth(user, data.confirm_password if data else None)
-        if data and data.push_remote and not room.get("push_enabled"):
-            raise ApiError(403, "push_disabled", "当前房间未启用远端推送")
-        cmd = (room.get("test_command") or "").strip()
-        push_flag = data.push_remote if (data and data.push_remote is not None) else bool(room.get("push_enabled"))
-        try:
-            outcome = await asyncio.to_thread(
-                publish_verified,
-                mirror,
-                state.db,
-                run_id,
-                expected_recipe=f"cmd:{cmd}" if cmd else "merge-only",
-                push_remote=push_flag,
-            )
-        except RecheckRequired as exc:
-            raise ApiError(409, "recheck_required", exc.message) from None
-        except PushFailed as exc:
-            raise ApiError(502, "push_failed", exc.message) from None
-        except MergeBlocked as exc:
-            raise ApiError(409, exc.code, exc.message) from None
-
-        instant = stamp()
-        wt.update(
-            status="merged",
-            source="verified",
-            merged_by=uid,
-            merged_by_name=user["name"],
-            merged_at=wt.get("merged_at") or instant,
-            tested_sha=run["candidate_sha"],
-            merged_sha=run["candidate_sha"],
-            last_run_id=run_id,
-            publish_result=outcome,
-            tested_without_suite=run["tested_without_suite"],
-            review_note=data.reason if data else None,
-            updated_by=uid,
-            updated_at=instant,
-        )
-    else:
-        # Legacy manual recording mode (no server mirror configured)
-        if wt["status"] not in {"review", "idle"}:
-            raise ApiError(409, "worktree_not_ready", "当前 Worktree 状态不能登记合并")
-        if wt.get("conflict_status") == "conflict":
-            raise ApiError(409, "merge_conflict", "存在合并冲突，请先解决冲突后再合并")
-        instant = stamp()
-        wt.update(
-            status="merged",
-            source="manual",
-            merged_by=uid,
-            merged_by_name=user["name"],
-            merged_at=instant,
-            review_note=data.reason if data else None,
-            updated_by=uid,
-            updated_at=instant,
-        )
-
-    branch = state.db.get("wb_branches", wt["branch_id"]) if wt.get("branch_id") else None
-    branch_changed = False
-    with state.db.transaction():
-        state.db.put("wb_worktrees", wid, wt)
-        if branch and branch["session_id"] == rid and branch["status"] != "merged" and all(
-            other["status"] == "merged" for other in state.rows("wb_worktrees", rid)
-            if other.get("branch_id") == branch["id"]
-        ):
-            branch.update(status="merged", updated_at=instant)
-            state.db.put("wb_branches", branch["id"], branch)
-            branch_changed = True
-    if branch_changed:
-        state.send(rid, dict(type="branches", active_branch_id=room.get("active_branch_id"), branches=state.branches(rid)))
-    state.record_event(room, "worktree_merged",
-                       f"{user['name']} 确认 {wt['worktree_branch']} 已合并到 {wt['base_branch']}",
-                       uid, user["name"], dict(worktree_id=wid, source=wt.get("source"), merged_sha=wt.get("merged_sha")))
-    state.send(rid, dict(type="worktree", worktree=public(wt)))
-    state.changed(room)
-    return public(wt)
-
-
-@wb.post("/api/sessions/{rid}/worktrees/{wid}/reject")
-async def reject_worktree(rid: str, wid: str, data: WorktreeAction | None = None,
-                          user=Depends(current_user), state=Depends(work)):
-    uid = user["id"]
-    room = state.room(rid, uid)
-    wt = manage_worktree(state, room, wid, uid)
-    if wt["status"] in {"merged", "rejected"}:
-        raise ApiError(409, "worktree_closed", "当前 Worktree 状态不能退回")
-    instant = stamp()
-    note = data.reason if data and data.reason else "已退回修改"
-    wt.update(status="rejected", rejected_by=uid, rejected_by_name=user["name"],
-              review_note=note, updated_by=uid, updated_at=instant)
-    state.write("wb_worktrees", wt)
-    state.record_event(room, "worktree_rejected",
-                       f"{user['name']} 退回了 {wt['agent_name']} 的分支 {wt['worktree_branch']}（{note}）",
-                       uid, user["name"], dict(worktree_id=wid, reason=note))
-    state.send(rid, dict(type="worktree", worktree=public(wt)))
-    state.changed(room)
-    return public(wt)
-
-
-# ==================== 危险命令与 Git Push 审批队列 ====================
-
-def room_for_approval(state, rid, user):
-    room = state.db.get("wb_rooms", rid)
-    if not room:
-        raise missing()
-    if user["id"] in room["member_ids"] or user_role(user) == "owner":
-        return room
-    raise missing()
-
-
-@wb.get("/api/sessions/{rid}/approvals")
-async def list_approvals(rid: str, user=Depends(current_user), state=Depends(work)):
-    room = room_for_approval(state, rid, user)
-    return state.approvals(room, user)
-
-
-def check_approval_text(state, uid, *texts):
-    for agent in state.db.list("wb_agents"):
-        if agent["owner_id"] != uid:
-            continue
-        key = state.vault.open(agent.get("_secret"))
-        sensitive = (agent.get("base_url"), key if key and len(key) >= 8 else None)
-        if any(value and value in text for value in sensitive for text in texts if text):
-            raise ApiError(400, "sensitive_approval", "请先移除审批内容里的模型地址或密钥")
-
-
-@wb.post("/api/sessions/{rid}/approvals", status_code=201)
-async def create_approval(rid: str, data: ApprovalCreate, user=Depends(current_user), state=Depends(work)):
-    uid = user["id"]
-    room = require_active(state.room(rid, uid))
-    task = state.entry("wb_tasks", room, data.task_id, uid) if data.task_id else None
-    if task and (task.get("_private") or uid not in {room["owner_id"], task["caller_id"], task["owner_id"]}):
-        raise missing()
-    check_approval_text(state, uid, data.title, data.command, data.detail, data.agent_name, data.node_name)
-    if task and data.agent_id and data.agent_id != task["agent_id"]:
-        raise ApiError(400, "invalid_agent", "审批 Agent 与任务不一致")
-    agent = room_agent(state, room, task["agent_id"] if task else data.agent_id, uid)
-    branch_id = task.get("branch_id") if task else data.branch_id
-    if task and data.branch_id and data.branch_id != branch_id:
-        raise ApiError(400, "invalid_branch", "审批分支与任务不一致")
-    if branch_id:
-        branch_for(state, room, branch_id)
-    owner_id = agent["owner_id"] if agent else uid
-    owner = state.db.get("users", owner_id)
-    instant = stamp()
-    item = dict(
-        id=new_id("ap"),
-        session_id=rid,
-        branch_id=branch_id or room.get("active_branch_id"),
-        task_id=data.task_id,
-        worktree_id=data.worktree_id,
-        run_id=data.run_id,
-        agent_id=agent["id"] if agent else None,
-        agent_name=agent["name"] if agent else data.agent_name or "Agent",
-        agent_color=agent["color"] if agent else "#2f8f6f",
-        owner_id=owner_id,
-        owner_name=owner["name"] if owner else user["name"],
-        node_name=data.node_name or f"{owner['name'] if owner else user['name']}的节点",
-        kind=data.kind,
-        risk=data.risk,
-        require_reauth=bool(data.risk == "high" or data.require_reauth or data.kind in HIGH_RISK_APPROVAL_KINDS),
-        title=data.title,
-        command=data.command,
-        detail=data.detail,
-        status="pending",
-        requested_by=uid,
-        decided_by=None,
-        decided_by_name=None,
-        decided_device=None,
-        decided_session_id=None,
-        decision_note=None,
-        created_at=instant,
-        decided_at=None,
-    )
-    state.write("wb_approvals", item)
-    state.record_event(room, "approval_requested",
-                       "提交了审批请求",
-                       uid, user["name"], dict(approval_id=item["id"], kind=item["kind"], risk=item["risk"]))
-    state.send(rid, lambda viewer: dict(type="approval", approval=approval_view(room, item, viewer, db=state.db)))
-    # Notify authorized approvers across all their connected devices (account-based approval).
-    for candidate in state.db.list("users"):
-        if can_decide_approval(room, item, candidate, db=state.db):
-            state.notify_user(candidate["id"], dict(
-                type="approval_requested",
-                session_id=rid,
-                approval=approval_view(room, item, candidate, db=state.db),
-            ))
-    state.changed(room)
-    return approval_view(room, item, user, db=state.db)
-
-
-@wb.post("/api/sessions/{rid}/approvals/{aid}/decide")
-async def decide_approval(rid: str, aid: str, data: ApprovalDecide, request: Request,
-                          user=Depends(current_user), state=Depends(work)):
-    uid = user["id"]
-    room = room_for_approval(state, rid, user)
-    status_map = {"approve": "approved", "reject": "rejected", "once": "once"}
-    label_map = {"approve": "已批准", "reject": "已拒绝", "once": "仅本次放行"}
-    sess = getattr(request.state, "session", None) or {}
-    device_name = sess.get("device_name") or "未知设备"
-    session_id_val = sess.get("id")
-    ip = request.client.host if request.client else ""
-    with state.db.transaction():
-        item = state.db.get("wb_approvals", aid)
-        if not item or item["session_id"] != rid:
-            raise ApiError(404, "approval_not_found", "审批项不存在")
-        if not can_decide_approval(room, item, user, db=state.db):
-            raise ApiError(403, "forbidden", "只有房主、Agent 主人或有权限的管理员可以决策")
-        if item["status"] != "pending":
-            who = item.get("decided_by_name") or "其他成员"
-            where = item.get("decided_device") or "其他设备"
-            raise ApiError(
-                409,
-                "approval_resolved",
-                f"该审批项已由 {who} 在 {where} 上处理",
-                detail={
-                    "decided_by": item.get("decided_by"),
-                    "decided_by_name": who,
-                    "decided_device": where,
-                    "decided_at": item.get("decided_at"),
-                    "status": item.get("status"),
-                },
-            )
-        needs_reauth = bool(item.get("risk") == "high" or item.get("require_reauth") or item.get("kind") in HIGH_RISK_APPROVAL_KINDS)
-        if needs_reauth and data.decision in {"approve", "once"}:
-            verify_reauth(user, data.confirm_password, data.passkey_assertion)
-        # If approval is bound to a verification run_id, ensure branches have not moved before approving.
-        if item.get("run_id") and data.decision in {"approve", "once"}:
-            mirror = _room_mirror(room)
-            run = state.db.get_test_run(item["run_id"])
-            if not run or run["verdict"] != "passed":
-                raise ApiError(409, "recheck_required", "绑定的验证记录无效或未通过，请重新验证")
-            if mirror is not None and not run_is_fresh(mirror, run):
-                raise ApiError(409, "recheck_required", "分支已更新，原验证记录已过期，请重新验证后再批准")
-        if data.note:
-            check_approval_text(state, uid, data.note)
-        decided_at = stamp()
-        item.update(
-            status=status_map[data.decision],
-            decision=data.decision,
-            decided_by=uid,
-            decided_by_name=user["name"],
-            decided_device=device_name,
-            decided_session_id=session_id_val,
-            decision_note=data.note,
-            decided_at=decided_at,
-        )
-        state.db.put("wb_approvals", aid, item)
-        state.db.append_audit(
-            actor_id=uid,
-            actor_name=user["name"],
-            actor_role=user_role(user),
-            action="approval.decide",
-            target_type="approval",
-            target_id=aid,
-            detail={
-                "session_id": rid,
-                "kind": item.get("kind"),
-                "decision": data.decision,
-                "status": item["status"],
-                "run_id": item.get("run_id"),
-            },
-            ip=ip,
-            device_name=device_name,
-        )
-    state.record_event(
-        room,
-        "approval_decided",
-        f"{user['name']} {label_map[data.decision]}一项审批",
-        uid,
-        user["name"],
-        dict(approval_id=aid, decision=data.decision, status=item["status"], device_name=device_name),
-    )
-    state.send(rid, lambda viewer: dict(type="approval", approval=approval_view(room, item, viewer, db=state.db)))
-    # Sync event to ALL devices of the deciding user (and other authorized approvers).
-    sync_event = dict(
-        type="approval_synced",
-        session_id=rid,
-        approval_id=aid,
-        status=item["status"],
-        decision=data.decision,
-        decided_by=uid,
-        decided_by_name=user["name"],
-        decided_device=device_name,
-        decided_at=decided_at,
-        message=f"已由 {user['name']} 在 {device_name} 上{label_map[data.decision]}",
-    )
-    state.notify_user(uid, sync_event)
-    for candidate in state.db.list("users"):
-        if candidate["id"] != uid and can_decide_approval(room, item, candidate, db=state.db):
-            state.notify_user(candidate["id"], sync_event)
-    state.changed(room)
-    return approval_view(room, item, user, db=state.db)
-
-
-# ==================== 共享记忆确认与导出 ====================
 
 def editable_memory(state, room, mid, uid):
     item = state.db.get("wb_memory", mid)
@@ -2054,10 +1118,7 @@ async def post(rid: str, data: Post, user=Depends(current_user), state=Depends(w
             if existing.get("author_id") == uid and existing.get("client_id") == data.client_id:
                 return public(existing)
     instant = stamp()
-    branch_id = data.branch_id or room.get("active_branch_id")
-    if data.branch_id:
-        branch_for(state, room, data.branch_id)
-    post_data = dict(id=new_id("p"), session_id=rid, branch_id=branch_id, author_id=uid, created_at=instant,
+    post_data = dict(id=new_id("p"), session_id=rid, author_id=uid, created_at=instant,
                      content=data.content, flow=data.flow, agent_ids=targets, attachments=routes,
                      handoff_task_id=data.handoff_task_id, client_id=data.client_id, _private=uid if private else None)
     users = {u["id"]: u["name"] for u in state.db.list("users")}
@@ -2069,7 +1130,7 @@ async def post(rid: str, data: Post, user=Depends(current_user), state=Depends(w
         ag = state.db.get("wb_agents", aid) or {}
         owner_id = ag.get("owner_id")
         new_tasks.append(dict(
-            id=new_id("t"), session_id=rid, branch_id=branch_id, post_id=post_data["id"], agent_id=aid,
+            id=new_id("t"), session_id=rid, post_id=post_data["id"], agent_id=aid,
             caller_id=uid, owner_id=owner_id, owner_name=users.get(owner_id, "成员"),
             step=step, stage=stage, status="waiting" if deps else "queued", note=None,
             content="", error=None, input_files=[], skipped_files=[], depends_on=deps,

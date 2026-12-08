@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta
 from hashlib import sha256
 import json
+import re
 from urllib.parse import quote
 
 from .auth import ApiError
@@ -15,6 +16,28 @@ LEASED = {"claimed", "running"}
 ACTIVE = LEASED | {"queued"}
 TTL = 60
 MAX_EVENTS = 5000
+VALID_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,160}$")
+
+
+def normalize_branch_ref(branch: str) -> str:
+    """Check a run's base branch and return it as refs/heads/<name>; raise ValueError if Git would reject it."""
+    branch = (branch or "").strip()
+    short = branch[len("refs/heads/"):] if branch.startswith("refs/heads/") else branch
+    if (
+        not short
+        or not VALID_BRANCH_RE.fullmatch(short)
+        or ".." in short
+        or short.startswith(".")
+        or short.endswith(".")
+        or "//" in short
+        or any(part.endswith(".lock") for part in short.split("/"))
+        or short.startswith("/")
+        or short.endswith("/")
+        or short.startswith("-")
+        or "/." in short
+    ):
+        raise ValueError(f"Invalid Git branch: {branch}")
+    return f"refs/heads/{short}"
 
 
 def online(runner, instant):

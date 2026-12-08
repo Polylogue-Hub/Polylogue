@@ -154,22 +154,6 @@ def _owner_transfer(user, role, ctx):
     return True
 
 
-def _approval_decide(user, role, ctx):
-    uid = user["id"]
-    room = ctx.get("room") or {}
-    approval = ctx.get("approval") or {}
-    # Agent owner or room owner can always decide their own requests
-    if uid == room.get("owner_id") or uid == approval.get("owner_id"):
-        return True
-    # Owner can decide in ALL rooms
-    if role == "owner":
-        return True
-    # Authorized admin can decide ONLY in rooms they belong to
-    if role == "admin":
-        return uid in (room.get("member_ids") or ())
-    return False
-
-
 def _settings_view_global(user, role, _ctx):
     return role in ("owner", "admin")
 
@@ -255,7 +239,6 @@ PERMISSION_TABLE = {
     "admin.manage": _admin_manage,
     "owner.transfer": _owner_transfer,
     # Approvals
-    "approval.decide": _approval_decide,
     # System & Audit
     "settings.view_global": _settings_view_global,
     "settings.update_global": _settings_update_global,

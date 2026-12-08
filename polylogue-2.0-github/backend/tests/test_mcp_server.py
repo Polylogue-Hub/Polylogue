@@ -51,7 +51,6 @@ def test_mcp_server_auth_and_tools():
         assert "polylogue_list_rooms" in names
         assert "polylogue_list_agents" in names
         assert "polylogue_room_memories" in names
-        assert "polylogue_list_reviews" in names
 
         # Call polylogue_whoami
         who = client.post(
@@ -103,5 +102,4 @@ class RoomMcpTests(WorkbenchTestCase):
             dict(id=active["id"], kind="fact", content="active", version=1,
                  author="Alice", updated_at=active["updated_at"])
         ])
-        self.assertFalse(run(self.alice, "polylogue_list_reviews", room_id=session["id"]).get("isError", False))
         self.assertTrue(run(self.outside, "polylogue_room_memories", room_id=session["id"])["isError"])

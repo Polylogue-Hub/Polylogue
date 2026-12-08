@@ -130,62 +130,6 @@ class WorkbenchBoundaryTests(WorkbenchTestCase):
         sleep(0.5)
         self.assertEqual([(t["agent_id"], t["status"]) for t in db.list("wb_tasks")], [(first["id"], "done")])
 
-    def test_room_branch_worktree_authorization(self):
-        agent = self.agent(self.owner)
-        room, session = self.room([agent], guests=(self.alice,))
-        other, other_session = self.room([agent])
-        self.ok("POST", room + "/start", self.owner)
-        self.assertEqual(404, self.request("GET", room + "/worktrees", self.outside).status_code)
-        branch = session["active_branch_id"]
-        self.assertEqual(403, self.request("PATCH", room + f"/branches/{branch}", self.alice,
-                                          json={"title": "Different title"}).status_code)
-        self.ok("POST", room + "/branches", self.alice, json={"branch_id": branch})
-        foreign_branch = other_session["active_branch_id"]
-        self.assertEqual(404, self.request("POST", room + "/branches", self.alice,
-                                          json={"branch_id": foreign_branch}).status_code)
-        self.assertEqual(404, self.request("PATCH", other, self.outside, json={"title": "New"}).status_code)
-        wt = self.ok("GET", room + "/worktrees", self.alice)[0]
-        for suffix in ("merge", "reject"):
-            response = self.request("POST", room + f"/worktrees/{wt['id']}/{suffix}", self.alice)
-            self.assertEqual(response.status_code, 403)
-        review_update = {"worktree_branch": wt["worktree_branch"], "status": "review"}
-        self.assertEqual(403, self.request("POST", room + "/worktrees", self.alice,
-                                          json=review_update).status_code)
-        self.assertEqual(400, self.request("POST", room + "/worktrees", self.alice,
-                                          json={"worktree_branch": "wt/example", "status": "merged"}).status_code)
-        self.ok("POST", room + "/worktrees", self.owner, json={**review_update, "files_changed": 7})
-        updated = self.ok("POST", room + "/worktrees", self.owner,
-                          json={"worktree_branch": wt["worktree_branch"], "ci_status": "passed"})
-        self.assertEqual(updated["files_changed"], 7)
-        self.assertEqual(self.ok("POST", room + f"/worktrees/{wt['id']}/merge", self.owner)["status"], "merged")
-        self.assertEqual(409, self.request("POST", room + f"/worktrees/{wt['id']}/reject", self.owner).status_code)
-
-    def test_approval_is_private_to_authorized_viewers_and_single_decision(self):
-        agent = self.agent(self.owner)
-        room, _ = self.room([agent], guests=(self.alice, self.bob))
-        self.ok("POST", room + "/start", self.owner)
-        foreign = self.agent(self.outside)
-        self.assertEqual(404, self.request("POST", room + "/approvals", self.owner,
-            json={"title": "Review", "command": "git status", "agent_id": foreign["id"]}).status_code)
-        for sensitive in (SECRET, BASE_URL):
-            response = self.request("POST", room + "/approvals", self.owner,
-                                    json={"title": "Review", "command": sensitive})
-            self.assertEqual(response.status_code, 400)
-            self.assertNotIn(sensitive, response.text)
-        approval = self.ok("POST", room + "/approvals", self.alice, json={
-            "title": "Review", "command": "git status", "detail": "private review note",
-        })
-        self.assertEqual(self.ok("GET", room + "/approvals", self.bob)[0]["command"], "")
-        self.assertEqual(self.ok("GET", room + "/approvals", self.owner)[0]["command"], "git status")
-        endpoint = room + f"/approvals/{approval['id']}/decide"
-        self.assertEqual(403, self.request("POST", endpoint, self.bob, json={"decision": "approve"}).status_code)
-        self.assertEqual(403, self.request("POST", endpoint, self.owner, json={"decision": "once"}).status_code)
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            calls = [workers.submit(self.request, "POST", endpoint, actor, json={"decision": decision, "confirm_password": "StrongHost99"})
-                     for actor, decision in ((self.owner, "once"), (self.alice, "reject"))]
-            self.assertEqual(sorted(call.result().status_code for call in calls), [200, 409])
-        self.assertEqual(409, self.request("POST", endpoint, self.owner, json={"decision": "approve"}).status_code)
-
     def test_team_agent_extensions_and_directory(self):
         shared = self.agent(self.owner, monthly_budget_cny=10)
         self.assertEqual(shared["credential"]["hint"], "••••")
@@ -251,7 +195,7 @@ class WorkbenchBoundaryTests(WorkbenchTestCase):
             snapshot = socket.receive_json()
             self.assertEqual(snapshot["type"], "snapshot")
             self.assertFalse(snapshot["files"])
-            self.assertTrue({"session", "posts", "tasks", "branches", "approvals", "worktrees", "memory", "events"} <= snapshot.keys())
+            self.assertTrue({"session", "posts", "tasks", "memory"} <= snapshot.keys())
             socket.receive_json()  # presence
             self.ok("DELETE", room + f"/members/{self.alice[0]}", self.owner)
             with self.assertRaises(WebSocketDisconnect) as closed:

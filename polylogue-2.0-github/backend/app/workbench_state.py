@@ -9,7 +9,7 @@ from weakref import WeakValueDictionary
 
 from .auth import ApiError
 from .db import new_id, now
-from .permissions import can, user_role
+from .permissions import user_role
 from .workbench_billing import agent_month_cost, estimate_cny, pricing_snapshot, session_spend
 from .workbench_extensions import assigned_skills, skill_instructions
 from .workbench_files import UPLOAD_LIMIT, analyze, record
@@ -20,14 +20,10 @@ from .workbench_tools import assigned_tools
 
 ACTIVE = {"queued", "waiting", "running"}
 COLORS = ("#c9744a", "#2f8f6f", "#4a73d9", "#5b5ee0", "#7a52c7", "#0e8a9a")
-COLLECTIONS = ("wb_agents", "wb_rooms", "wb_invites", "wb_posts", "wb_tasks", "wb_files",
-               "wb_branches", "wb_worktrees", "wb_approvals", "wb_events")
 DEFAULT_POLICY = dict(
     agents_open=True,
     context="memory",
     memory_auto=True,
-    isolated_worktree=True,
-    approval_mode="risky_and_push",
 )
 LOAD_SKILL_TOOL = dict(
     name="load_skill",
@@ -42,33 +38,15 @@ LOAD_SKILL_TOOL = dict(
 
 
 def session_policy(room):
-    # 只认现有的策略字段；旧房间里存着的 agent_to_agent、auto_reply 读时忽略
+    # 只认现有的策略字段；旧房间里存着的 agent_to_agent、auto_reply、审批与工作副本设置读时忽略
     stored = {key: value for key, value in (room.get("policy") or {}).items() if key in DEFAULT_POLICY}
-    merged = {**DEFAULT_POLICY, **stored}
-    if room.get("approval_mode"):
-        merged["approval_mode"] = room["approval_mode"]
-    return merged
+    return {**DEFAULT_POLICY, **stored}
 
 
 def can_call_agent(room, agent, uid):
     return bool(agent and agent["owner_id"] in room["member_ids"] and (
         agent["owner_id"] == uid or (agent.get("shared") and session_policy(room)["agents_open"])
     ))
-
-
-def can_decide_approval(room, item, actor, db=None):
-    user = actor if isinstance(actor, dict) else (db.get("users", actor) if db else {"id": actor, "role": "member"})
-    if not user:
-        return False
-    return can(user, "approval.decide", room=room, approval=item)
-
-
-def approval_view(room, item, actor, db=None):
-    uid = actor["id"] if isinstance(actor, dict) else actor
-    row = public(item)
-    if not can_decide_approval(room, item, actor, db=db) and uid != item["requested_by"]:
-        row.update(command="", detail="", decision_note=None, node_name="")
-    return row
 
 
 def missing():
@@ -141,7 +119,6 @@ class Workbench:
         self.routing_workers = asyncio.Semaphore(2)
         self.account_bills = {}
         self.budget_locks = WeakValueDictionary()
-        self.test_runner = None  # Optional injectable runner(tree: Path, cmd: str) -> (bool, str)
         with db.transaction():
             for agent in db.list("wb_agents"):
                 credential = agent.get("credential") or {}
@@ -212,43 +189,6 @@ class Workbench:
         with self.db.transaction():
             self.db.put(collection, item["id"], item)
 
-    def branches(self, rid):
-        items = [public(b) for b in self.rows("wb_branches", rid)]
-        order = {"active": 0, "review": 1, "merged": 2}
-        return sorted(items, key=lambda b: (order.get(b.get("status", "active"), 9), b.get("updated_at", "")), reverse=False)
-
-    def worktrees(self, rid):
-        return [public(w) for w in reversed(self.rows("wb_worktrees", rid))]
-
-    def approvals(self, room, uid):
-        user = self.db.get("users", uid) if isinstance(uid, str) else uid
-        items = [approval_view(room, a, user or uid, db=self.db) for a in self.rows("wb_approvals", room["id"])]
-        return sorted(items, key=lambda a: (0 if a.get("status") == "pending" else 1, a.get("created_at", "")), reverse=False)
-
-    def events(self, rid):
-        events = self.rows("wb_events", rid)[-50:]
-        for event in events:
-            if event["kind"] == "approval_requested":
-                event["summary"] = "提交了审批请求"
-            elif event["kind"] == "approval_decided":
-                event["summary"] = "处理了一项审批"
-        return [public(event) for event in events]
-
-    def record_event(self, room, kind, summary, actor_id, actor_name, data=None):
-        event = dict(
-            id=new_id("ev"),
-            session_id=room["id"],
-            kind=kind,
-            summary=summary,
-            actor_id=actor_id,
-            actor_name=actor_name,
-            data=data or {},
-            created_at=stamp(),
-        )
-        self.write("wb_events", event)
-        self.send(room["id"], dict(type="room_event", event=event))
-        return event
-
     def lobby(self, room):
         data = room.get("_lobby")
         if room.get("phase") != "lobby" or data is None:
@@ -306,10 +246,6 @@ class Workbench:
                 **{key: agent[key] for key in ("name", "short", "color", "role", "capabilities", "health")},
             ))
         posts, tasks, files = groups if groups is not None else self.projections(room, uid)
-        branches = self.branches(rid)
-        worktrees = self.worktrees(rid)
-        approvals = self.approvals(room, uid)
-        pending_approvals = sum(1 for a in approvals if a.get("status") == "pending")
         cost_cny = session_spend(self, rid)
         budget_cny = room.get("budget_cny")
         budget_exceeded = bool(budget_cny is not None and cost_cny >= budget_cny)
@@ -320,18 +256,10 @@ class Workbench:
             repo_url=safe_repo_url(room.get("repo_url", "")),
             repo_name=room.get("repo_name") or derive_repo_name(room.get("repo_url", "")),
             base_branch=room.get("base_branch") or "main",
-            server_repo_configured=bool(room.get("mirror_repo_path")),
-            test_command=room.get("test_command") or "",
-            push_enabled=bool(room.get("push_enabled")),
             budget_cny=budget_cny,
             cost_cny=cost_cny,
             budget_warning=budget_warning,
             budget_exceeded=budget_exceeded,
-            approval_mode=room.get("approval_mode") or policy.get("approval_mode", "risky_and_push"),
-            active_branch_id=room.get("active_branch_id"),
-            branch_count=len(branches),
-            worktree_count=len(worktrees),
-            pending_approvals=pending_approvals,
             last_preview=posts[-1]["content"][:90] if posts else "",
             agent_count=len(agents), member_count=len(members), file_count=len(files),
             busy=any(task["status"] in ACTIVE for task in tasks), members=members, agents=agents,
@@ -348,10 +276,6 @@ class Workbench:
             posts=posts,
             tasks=tasks,
             files=files,
-            branches=self.branches(rid),
-            worktrees=self.worktrees(rid),
-            approvals=self.approvals(room, uid),
-            events=self.events(rid),
             memory=memory_view(self, rid, uid, owner_id=room["owner_id"]),
         )
 
@@ -411,20 +335,6 @@ class Workbench:
                     while not queue.empty():
                         queue.get_nowait()
                     queue.put_nowait(None)
-
-    def on_candidate_verified(self, room: dict, wt: dict, run: dict, mirror: Path | None):
-        from .review_conclusions import evaluate_stale_conclusions
-
-        target_sha = run.get("candidate_sha") or run.get("head_sha")
-        if not target_sha:
-            return
-        evaluate_stale_conclusions(
-            self,
-            room,
-            new_sha=target_sha,
-            repo=mirror,
-            changed_apis=wt.get("intent_changes") or [],
-        )
 
     def path(self, entry):
         return self.data / (entry["id"] + ".blob")
