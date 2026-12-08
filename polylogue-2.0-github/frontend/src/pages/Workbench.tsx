@@ -585,7 +585,7 @@ function Workbench({ id }: { id: string }) {
             <div className="wb-right-body">
               {tab === 'runs' && <div className="dpane-col">
                 <RunnerAgents roomId={s.id} userId={myId} refresh={refreshRunnerAgents}
-                  agents={runnerAgents} />
+                  agents={runnerAgents} models={s.agents} />
                 <AgentRunPanel room={s} userId={myId} runs={b.agentRuns}
                   version={b.snapshotVersion} subscribe={b.subscribeRuns} focusRun={focusRun} />
               </div>}

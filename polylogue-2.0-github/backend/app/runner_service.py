@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from .auth import ApiError
 from .db import new_id
-from .workbench_state import public
+from .workbench_state import can_call_agent, public
 
 RUNS = "wb_agent_runs"
 RUNNERS = "wb_runners"
@@ -23,16 +23,33 @@ def online(runner, instant):
                 instant - datetime.fromisoformat(seen) <= timedelta(seconds=45))
 
 
+def active_model(db, room, model_id, uid):
+    if not room or uid not in room["member_ids"] or room.get("agent_states", {}).get(model_id) != "active":
+        return None
+    model = db.get("wb_agents", model_id)
+    return model if can_call_agent(room, model, uid) else None
+
+
+def model_view(db, model_id, model):
+    model = model or {}
+    owner_id = model.get("owner_id")
+    owner = (db.get("users", owner_id) or {}) if owner_id else {}
+    return dict(id=model_id, name=model.get("name"), model=model.get("model"),
+                owner_id=owner_id, owner_name=owner.get("name"))
+
+
 def agent_view(db, agent, instant):
     owner = db.get("users", agent["owner_id"]) or {}
     runner = db.get(RUNNERS, agent["runner_id"]) or {}
     if runner.get("revoked_at"):
         runner = {}
     workspace = next((w for w in runner.get("workspaces", ()) if w["id"] == agent["workspace_id"]), {})
+    model_id = agent.get("borrow_model_id")
     return dict(public(agent), owner_name=owner.get("name", agent["owner_id"]),
                 runner_name=runner.get("name"), workspace_name=workspace.get("name"),
                 remote_id=(workspace.get("remote") or {}).get("id"),
-                online=bool(workspace and online(runner, instant)))
+                online=bool(workspace and online(runner, instant)),
+                borrow_model=model_view(db, model_id, db.get("wb_agents", model_id)) if model_id else None)
 
 
 def room_agents(db, room, instant):
@@ -77,7 +94,7 @@ def handoff(run):
 def view(run):
     """A run as members see it."""
     agent_fields = {key: run.get(key) for key in ("agent_id", "agent_name", "agent_role")}
-    return public(run) | agent_fields | {"handoff": handoff(run)}
+    return public(run) | agent_fields | {"handoff": handoff(run), "borrowed_model": run.get("borrowed_model")}
 
 
 def instructed(run):
@@ -124,7 +141,8 @@ def continuation(db, rid, ident, workspace):
     return previous
 
 
-def queued(db, room, user, runner, workspace, spec, instant, notices, previous=None, *, agent=None):
+def queued(db, room, user, runner, workspace, spec, instant, notices, previous=None, *, agent=None,
+           borrowed_model=None):
     ident = new_id("arun")
     remote = workspace.get("remote") or {}
     run = dict(spec, id=ident, session_id=room["id"], created_by=user["id"], created_by_name=user["name"],
@@ -141,6 +159,8 @@ def queued(db, room, user, runner, workspace, spec, instant, notices, previous=N
                error=None, result=None, usage=None, cancel_requested_at=None, cancel_requested_by=None,
                created_at=instant.isoformat(), claimed_at=None, started_at=None, finished_at=None,
                last_seq=0, events_truncated=False, _lease=None, _last_client_seq=0, _memory_writes=0)
+    if borrowed_model is not None:
+        run.update(model=borrowed_model["model"], borrowed_model=borrowed_model, _model_requests=0)
     event(db, run, instant, notices, "run.queued")
     save(db, run, notices)
     return run
@@ -182,6 +202,9 @@ def claim(db, runner, instant, notices):
             continue
         room = db.get("wb_rooms", run["session_id"]) or {}
         if run["created_by"] not in room.get("member_ids", ()):
+            continue
+        if run.get("borrowed_model") and "model" not in runner.get("features", ()):
+            fail(db, run, "runner_outdated", instant, notices)
             continue
         attempt = run["attempt"] + 1
         run.update(status="claimed", claimed_at=instant.isoformat(), attempt=attempt,

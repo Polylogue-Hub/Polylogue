@@ -1,7 +1,34 @@
 import json
 import threading
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, Request, build_opener
 
+from ..client import NoRedirect, encode
 from .base import DriverInfo, DriverOutcome, tool_unavailable
+from .codex import failure
+
+
+def model_message(spec, text):
+    if spec.model_relay is None:
+        return failure("No model was borrowed for this run")
+    relay = spec.model_relay
+    request = Request(relay["base_url"] + "/responses", method="POST", headers={
+        "Authorization": "Bearer " + relay["key"], "Content-Type": "application/json",
+    }, data=encode(dict(model=spec.model, input=text, stream=False, store=True, client_metadata={"probe": "x"})))
+    try:
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=300) as reply:
+            messages = []
+            for line in reply:
+                if not line.startswith(b"data:"):
+                    continue
+                event = json.loads(line[5:])
+                if event.get("type") == "response.output_item.done":
+                    messages.extend(item["text"] for item in event.get("item", {}).get("content", [])
+                                    if item.get("type") == "output_text")
+            return "".join(messages)
+    except HTTPError as exc:
+        with exc:
+            return failure(f"{exc.code} " + exc.read().decode("utf8", "replace"))
 
 
 class MockDriver:
@@ -73,7 +100,11 @@ class MockHandle:
                     item = dict(kind="command", title=step["command"], command=step["command"],
                                 exit_code=step.get("exit_code", 0), output_tail=step.get("output", ""))
                 else:
-                    last = step["message"]
+                    answer = model_message(spec, step["model"]) if "model" in step else step["message"]
+                    if isinstance(answer, DriverOutcome):
+                        self.outcome = DriverOutcome("failed", last, error=answer.error)
+                        return
+                    last = answer
                     item = dict(kind="agent_message", title="Agent", text=last)
                 ident = str(i + 1)
                 sink.emit("item.started", item=dict(item, id=ident, status="in_progress"))

@@ -23,6 +23,7 @@ from .config import Settings
 from .db import Store, now
 from .runner_service import room_agents, room_runs
 from .runner_api import RunnerHub, recycle, runner_router
+from .runner_gateway import router as runner_gateway_router
 from .links import links
 from .mcp_server import mcp_router
 from .private_verify import private_verify
@@ -114,6 +115,7 @@ def create_app(settings: Settings | None = None):
         return failure(500, "internal_error", "服务器暂时无法处理请求")
 
     app.include_router(runner_router)
+    app.include_router(runner_gateway_router)
     app.include_router(api)
     app.include_router(links)
     app.include_router(mcp_router)

@@ -907,6 +907,15 @@ export interface RunnerAgentInput {
   workspace_id: string
   driver: string
   model?: string | null
+  borrow_model_id?: string | null
+}
+
+export interface BorrowedModel {
+  id: string
+  name: string | null
+  model: string | null
+  owner_id: string | null
+  owner_name: string | null
 }
 
 export interface RunnerAgent extends RunnerAgentInput {
@@ -919,6 +928,7 @@ export interface RunnerAgent extends RunnerAgentInput {
   workspace_name: string | null
   remote_id: string | null
   model: string | null
+  borrow_model?: BorrowedModel | null
   created_at: string
   updated_at: string
 }
@@ -935,6 +945,7 @@ export interface AgentRun {
   agent_id: string | null
   agent_name: string | null
   agent_role: string | null
+  borrowed_model?: BorrowedModel | null
   policy: { mode: NonNullable<RunInput['mode']>; timeout_s: number }
   runner_name: string
   workspace_name: string

@@ -1,0 +1,7 @@
+{
+  "model": {
+    "model": "test-model",
+    "name": "Agent",
+    "owner_name": "Host"
+  }
+}

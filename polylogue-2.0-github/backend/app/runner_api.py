@@ -36,7 +36,7 @@ runner_router = APIRouter(prefix="/api", route_class=LimitedRoute)
 DEVICE = "/runner/v1"
 LIMITS = dict(claim_wait_s=20, heartbeat_s=5, lease_ttl_s=s.TTL, max_events_per_batch=100, max_body_bytes=200000)
 # A Runner sends the optional v1 additions only after it sees the matching feature here.
-FEATURES = ["publish", "tools"]
+FEATURES = ["publish", "tools", "model"]
 
 
 class RunnerHub:
@@ -161,6 +161,15 @@ async def tools(ident: str, data: m.Tools, request: Request):
     return TOOL_CATALOG
 
 
+@runner_router.post(DEVICE + "/agent-runs/{ident}/model")
+async def borrowed_model(ident: str, data: m.Tools, request: Request):
+    db = request.app.state.db
+    with db.transaction():
+        run = leased_tool_run(db, request, ident, data.fencing_token, now())
+    snapshot = run.get("borrowed_model")
+    return {"model": {key: snapshot[key] for key in ("model", "name", "owner_name")} if snapshot else None}
+
+
 @runner_router.post(DEVICE + "/agent-runs/{ident}/tools/call")
 async def call_tool(ident: str, data: m.ToolCall, request: Request):
     state = request.app.state
@@ -257,6 +266,21 @@ def agents_notice(db, room, instant):
     return [(room["id"], dict(type="runner_agents", runner_agents=s.room_agents(db, room, instant)))]
 
 
+def borrowable(db, room, model_id, uid, runner):
+    if "model" not in runner.get("features", ()):
+        raise ApiError(400, "runner_outdated", "This Runner does not support borrowing models")
+    model = s.active_model(db, room, model_id, uid)
+    if model is None:
+        raise ApiError(400, "borrow_unavailable", "This model is not available to you in this room")
+    if model.get("provider_id") == "anthropic":
+        raise ApiError(400, "borrow_protocol", "This model does not offer the Responses API")
+    return model
+
+
+def borrowing_budget_exhausted(workbench, room, model):
+    return workbench.budget_exhausted(room) or workbench.agent_budget_exhausted(model)
+
+
 @runner_router.get(ROOM_AGENTS)
 async def list_agents(rid: str, request: Request, user=Depends(current_user)):
     db = request.app.state.db
@@ -282,6 +306,9 @@ def save_agent(request, rid, data, user, aid=None):
         if aid is None and len(siblings) >= 8:
             raise ApiError(400, "agent_limit", "Eight Runner Agents per member in a room")
         agent.update(data.model_dump(), updated_at=instant.isoformat())
+        if data.borrow_model_id is not None:
+            borrowable(db, room, data.borrow_model_id, user["id"], runner)
+            agent["model"] = None
         db.put(s.AGENTS, agent["id"], agent)
         answer = s.agent_view(db, agent, instant)
         notices = agents_notice(db, room, instant)
@@ -369,9 +396,16 @@ def enqueue_run(rid, data, request, user, aid=None):
                 raise ApiError(400, "invalid_branch", "Invalid Git branch") from exc
         if sum(r["status"] in s.ACTIVE for r in runs) >= 3:
             raise ApiError(409, "too_many_runs", "Room already has three active runs")
+        borrowed = None
+        if agent is not None and (model_id := agent.get("borrow_model_id")) is not None:
+            model = borrowable(db, room, model_id, user["id"], runner)
+            if borrowing_budget_exhausted(request.app.state.workbench, room, model):
+                raise ApiError(409, "budget_exhausted", "The budget quota for this model or room is used up")
+            borrowed = s.model_view(db, model_id, model)
         spec = dict(driver=data.driver, model=data.model, prompt=data.prompt, base_ref=branch,
                     policy=dict(mode=data.mode, timeout_s=data.timeout_s), client_id=data.client_id)
-        run = s.queued(db, room, user, runner, workspace, spec, instant, notices, previous, agent=agent)
+        run = s.queued(db, room, user, runner, workspace, spec, instant, notices, previous, agent=agent,
+                       borrowed_model=borrowed)
         audit(db, user, "agent_run.create", "agent_run", run["id"])
     publish(request, notices)
     request.app.state.runner_hub.wake(data.runner_id)

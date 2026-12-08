@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
 from polylogue_runner.drivers.base import RunSpec
-from polylogue_runner.drivers.codex import CodexDriver, CodexHandle, failure, item_view
+from polylogue_runner.drivers.codex import CodexDriver, CodexHandle, failure, item_view, launch_codex
 from polylogue_runner.drivers.jsonrpc import frames, Writer
 from polylogue_runner.proc import launch, kill_tree
 from polylogue_runner.protocol import Buffer
@@ -18,6 +18,28 @@ from tests.support import protocol
 
 
 class CodexTests(TestCase):
+    def test_model_provider_only_changes_borrowing_launch(self):
+        cwd = Path.cwd()
+        with mock.patch("polylogue_runner.drivers.codex.launch") as launch:
+            launch_codex(cwd, None)
+            launch.assert_called_once_with(["codex", "app-server"], cwd)
+            launch.reset_mock()
+            relay = {"base_url": "http://127.0.0.1:8765/v1", "key": "local-test-key"}
+            with mock.patch("polylogue_runner.drivers.codex.environment", return_value={
+                "NO_PROXY": "upper.example", "no_proxy": "lower.example", "PATH": "bin",
+            }):
+                launch_codex(cwd, relay)
+            launch.assert_called_once_with([
+                "codex", "-c", 'model_provider="polylogue"',
+                "-c", 'model_providers.polylogue.name="Polylogue"',
+                "-c", 'model_providers.polylogue.base_url="http://127.0.0.1:8765/v1"',
+                "-c", 'model_providers.polylogue.env_key="PLG_MODEL_RELAY_KEY"',
+                "-c", 'model_providers.polylogue.wire_api="responses"', "app-server",
+            ], cwd, env={
+                "NO_PROXY": "upper.example,127.0.0.1,localhost", "no_proxy": "lower.example,127.0.0.1,localhost",
+                "PATH": "bin", "PLG_MODEL_RELAY_KEY": relay["key"],
+            })
+
     def test_real_frames(self):
         path = Path(__file__).parent / "fixtures/codex-0.144.5-windows.jsonl"
         with path.open("rb") as stream:

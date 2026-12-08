@@ -56,6 +56,7 @@ class Hello(Wire):
     workspaces: list[Workspace] = Field(max_length=128)
     slots: int = Field(ge=1, le=64)
     active_agent_run_ids: list[Short] = Field(max_length=64)
+    features: list[Short] = Field(default_factory=list, max_length=16)
 
 
 class Claim(Wire):
@@ -205,6 +206,7 @@ class RunnerAgent(Wire):
     workspace_id: Short
     driver: Short
     model: Short | None = None
+    borrow_model_id: Short | None = None
 
     @field_validator("name")
     @classmethod

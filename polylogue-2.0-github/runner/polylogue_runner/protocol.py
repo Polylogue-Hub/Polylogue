@@ -33,7 +33,7 @@ def path_spellings(path):
 
 class Buffer:
     def __init__(self, token, path, runner_home=None):
-        self.token = token
+        self.credentials = [token] if token else []
         paths = [(p, ".") for p in path_spellings(path)]
         paths.extend((p, "~") for p in path_spellings(Path.home()))
         if runner_home is not None:
@@ -52,6 +52,12 @@ class Buffer:
         self.finished = False
         self.seq = 0
         self.delta_since = None
+
+    def add_credential(self, value):
+        with self.lock:
+            self.credentials.append(value)
+            self.secrets.append(value)
+            self.patterns.append(re.compile(re.escape(value)))
 
     def split(self, text):
         """Return the cleaned part of text that can be released and the raw tail to hold.
@@ -82,8 +88,8 @@ class Buffer:
     def clean(self, value, *, keys=False):
         if isinstance(value, str):
             value = _URL_USERINFO.sub("://", value)
-            if self.token:
-                value = value.replace(self.token, "[redacted]")
+            for credential in self.credentials:
+                value = value.replace(credential, "[redacted]")
             value = _POWERSHELL.sub(r"\1", value)
             for pattern, replacement in self.path_rules:
                 value = pattern.sub(lambda _: replacement, value)
