@@ -4,7 +4,7 @@
  */
 import { apiUrl, req, wsUrl, type ConnStatus } from './client'
 import type {
-  Agent, AgentInput, ApprovalMode, AgentTestInput, AgentTestResult,
+  Agent, AgentInput, AgentTestInput, AgentTestResult,
   Post, PostInput, ProviderPreset, Session, SessionEvent, SessionFile, SessionInvite, SessionSummary, Space, Task,
   ProviderBill, ProviderPricing, UsageRange, UserPreferences, WorkbenchUsage,
 } from './types'
@@ -18,7 +18,6 @@ export interface CreateSessionInput {
   repo_name?: string
   base_branch?: string
   budget_cny?: number | null
-  approval_mode?: ApprovalMode
 }
 
 export interface SessionPatchInput {
@@ -27,8 +26,6 @@ export interface SessionPatchInput {
   repo_name?: string
   base_branch?: string
   budget_cny?: number | null
-  approval_mode?: ApprovalMode
-  active_branch_id?: string | null
 }
 
 export interface UploadOptions {

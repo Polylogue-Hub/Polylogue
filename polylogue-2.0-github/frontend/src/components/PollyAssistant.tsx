@@ -602,7 +602,7 @@ export function PollyAssistant({ withBottomNav, inBench, compact }: { withBottom
                     className="input"
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder={model ? `向 ${model.name} 提问…` : '问小波，例如：怎么合并验证？'}
+                    placeholder={model ? `向 ${model.name} 提问…` : '问小波，例如：怎么开始一个协作任务？'}
                     aria-label="向小波提问"
                     maxLength={500}
                   />

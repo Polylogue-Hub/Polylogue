@@ -5,20 +5,16 @@ import {
   type AgentRun,
   type RunnerAgent,
   type RunnerEvent,
-  type ApprovalItem,
   type ConnStatus,
   type Post,
   type ProviderPreset,
-  type RoomEventItem,
   type Session,
   type SessionEvent,
   type SessionFile,
   type SessionMemory,
   type SessionSummary,
   type Task,
-  type TaskBranch,
   type UserPreferences,
-  type WorktreeItem,
 } from '../api'
 import { useSession } from './session'
 import { useToast } from './toast'
@@ -109,13 +105,9 @@ export interface Bench {
   posts: Post[]
   tasks: Task[]
   files: SessionFile[]
-  branches: TaskBranch[]
-  worktrees: WorktreeItem[]
-  approvals: ApprovalItem[]
-  events: RoomEventItem[]
   memory: SessionMemory | null
 }
-const empty: Bench = { agentRuns: [], runnerAgents: [], snapshotVersion: 0, session: null, posts: [], tasks: [], files: [], branches: [], worktrees: [], approvals: [], events: [], memory: null }
+const empty: Bench = { agentRuns: [], runnerAgents: [], snapshotVersion: 0, session: null, posts: [], tasks: [], files: [], memory: null }
 
 function upsert<T extends { id: string }>(list: T[], x: T): T[] {
   const i = list.findIndex((y) => y.id === x.id)
@@ -138,10 +130,6 @@ function reducer(s: Bench, e: SessionEvent | { type: 'reset' }): Bench {
         posts: e.posts,
         tasks: e.tasks,
         files: e.files,
-        branches: e.branches ?? [],
-        worktrees: e.worktrees ?? [],
-        approvals: e.approvals ?? [],
-        events: e.events ?? [],
         memory: e.memory ?? null,
       }
     case 'runner_agents': return { ...s, runnerAgents: e.runner_agents }
@@ -159,46 +147,7 @@ function reducer(s: Bench, e: SessionEvent | { type: 'reset' }): Bench {
     case 'presence':
       return s.session ? { ...s, session: { ...s.session, members: s.session.members.map((m) => ({ ...m, online: e.online.includes(m.user_id) })) } } : s
     case 'memory': return { ...s, memory: e.memory }
-    case 'branches':
-      return {
-        ...s,
-        branches: e.branches,
-        session: s.session ? { ...s.session, active_branch_id: e.active_branch_id } : s.session,
-      }
-    case 'worktree': return { ...s, worktrees: upsert(s.worktrees, e.worktree) }
-    case 'approval': {
-      const existing = s.approvals.find((item) => item.id === e.approval.id)
-      if (existing && existing.status !== 'pending' && e.approval.status === 'pending') return s
-      return { ...s, approvals: upsert(s.approvals, e.approval) }
-    }
-    case 'approval_synced':
-      return {
-        ...s,
-        approvals: s.approvals.map((item) =>
-          item.id === e.approval_id
-            ? {
-                ...item,
-                status: e.status,
-                decision: e.decision,
-                decided_by: e.decided_by,
-                decided_by_name: e.decided_by_name,
-                decided_device: e.decided_device,
-                decided_at: e.decided_at,
-              }
-            : item,
-        ),
-      }
-    case 'room_event': return { ...s, events: upsert(s.events, e.event).slice(-60) }
     case 'error':
-    case 'test_run':
-    case 'intent_conflict':
-    case 'combo_verification':
-    case 'private_verify_requested':
-    case 'private_verify_updated':
-    case 'private_verify_completed':
-    case 'review_conclusion':
-    case 'review_stale':
-    case 'reviews_updated':
       return s
     default: return s
   }

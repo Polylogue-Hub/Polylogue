@@ -20,7 +20,7 @@ import { useToast } from './toast'
 
 export interface AppNotification {
   id: string
-  kind: 'approval' | 'verify' | 'conflict' | 'transfer' | 'role' | 'review_stale' | 'info'
+  kind: 'transfer' | 'role' | 'info'
   title: string
   body: string
   sessionId?: string
@@ -117,7 +117,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     refreshTransfer().catch(() => {})
   }, [user, refresh, refreshTransfer])
 
-  /* 用户级 WebSocket：实时撤权、主管理员转让通知、跨设备审批同步、借出验收、待复核 */
+  /* 用户级 WebSocket：实时撤权、主管理员转让通知 */
   useEffect(() => {
     if (!user || user.needs_migration) return
     const conn = api.connectUser({
@@ -166,57 +166,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               kind: 'transfer',
               title: '收到主管理员转让请求',
               body: `${ev.transfer.from_user_name} 希望将团队主管理员转让给你，请确认或婉拒。`,
-            })
-            break
-          case 'approval_requested':
-            pushNotice({
-              kind: 'approval',
-              title: `待你审批：${ev.approval.title}`,
-              body: `${ev.approval.agent_name} · ${ev.approval.command || ev.approval.detail || ''}`,
-              sessionId: ev.session_id,
-              refId: ev.approval.id,
-            })
-            break
-          case 'approval_synced': {
-            const byMe = ev.decided_by === currentUser.current
-            const verb = ev.decision === 'reject' ? '拒绝' : ev.decision === 'once' ? '仅本次放行' : '批准'
-            toast(byMe ? `已由你在 ${ev.decided_device || '其他设备'} 上${verb}` : ev.message)
-            break
-          }
-          case 'private_verify_requested':
-            pushNotice({
-              kind: 'verify',
-              title: `私有验收申请：${ev.verification.test_suite_name}`,
-              body: `${ev.verification.requester_name} 请求验收提交 ${ev.verification.candidate_sha.slice(0, 8)}`,
-              sessionId: ev.verification.session_id,
-              refId: ev.verification.id,
-            })
-            break
-          case 'private_verify_completed':
-            toast(`私有验收完成：${ev.verification.test_suite_name}（${ev.verification.result?.passed ? '通过' : '未通过'}）`)
-            pushNotice({
-              kind: 'verify',
-              title: `私有验收结果已返回`,
-              body: `${ev.verification.test_suite_name}：${ev.verification.result?.sanitized_summary ?? ''}`,
-              sessionId: ev.verification.session_id,
-              refId: ev.verification.id,
-            })
-            break
-          case 'review_stale':
-            pushNotice({
-              kind: 'review_stale',
-              title: '审阅结论需复核',
-              body: `「${ev.conclusion.text.slice(0, 48)}」受新提交 ${ev.reason.to_sha.slice(0, 8)} 影响`,
-              sessionId: ev.session_id,
-              refId: ev.conclusion.id,
-            })
-            break
-          case 'intent_conflict':
-            pushNotice({
-              kind: 'conflict',
-              title: '检测到接口意图冲突',
-              body: `房间内发现 ${ev.conflicts.length} 对任务接口依赖/修改存在冲突，建议运行四组合验证。`,
-              sessionId: ev.session_id,
             })
             break
         }

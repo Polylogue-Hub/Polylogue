@@ -313,24 +313,19 @@ function seedTask(st: Store, p: Post, agentId: string, step: number, stage: stri
 }
 
 function seed() {
-  // 0. 主演示合作开发房间（含真实合并验证、接口意图冲突、借出验收、待复核结论）
+  // 0. 主演示合作开发房间
   const pay = newStore({
     id: 'r_pay',
     title: '支付网关重构 · 冲刺 23',
     space: 'team',
     owner_id: 'u_lin',
     updated_at: ago(5),
-    last_preview: 'Codex：已完成退款幂等与重试改造，等待真实合并验证与审批',
+    last_preview: 'Codex：已完成退款幂等与重试改造，单测 18/18 通过',
     repo_url: 'https://github.com/acme/pay-gateway.git',
     repo_name: 'acme/pay-gateway',
     base_branch: 'main',
     budget_cny: 100,
     cost_cny: 38.62,
-    approval_mode: 'risky_and_push',
-    pending_approvals: 2,
-    server_repo_configured: true,
-    test_command: 'pytest -q',
-    push_enabled: true,
     members: [me(), member('u_zhe', true), member('u_yu', true)],
     agents: [toSessionAgent(agents[0]), toSessionAgent(agents[1]), toSessionAgent(agents[3]), TEAM_AGENTS[0]],
   })
@@ -338,7 +333,7 @@ function seed() {
     id: uid('p_'),
     session_id: pay.session.id,
     author_id: 'u_lin',
-    content: '@资料整理 @分析 推进退款幂等与 Webhook 签名校验，合并前执行真实合并验证并关注接口意图冲突。',
+    content: '@资料整理 @分析 推进退款幂等与 Webhook 签名校验，改完跑一遍单测。',
     created_at: ago(25),
     flow: 'pipe',
     agent_ids: ['ag_reader', 'ag_analyst'],
@@ -347,7 +342,7 @@ function seed() {
   }
   pay.posts.push(payPost)
   const pt1 = seedTask(pay, payPost, 'ag_reader', 0, '规划', '已梳理 `refund.go` 与 `webhook.go` 的改动边界：\n1. 退款接口保持 `GET /api/orders#mode=detail` 兼容\n2. Webhook 签名校验新增 HMAC-SHA256 常量时间比对', { cost_cny: 0.14 })
-  seedTask(pay, payPost, 'ag_analyst', 1, '编码', '已在独立 Worktree `wt/codex-refund` 完成幂等 Key 与重试退避，单测 18/18 通过，请进行真实合并验证并批准。', { depends_on: [pt1.id], cost_cny: 0.28 })
+  seedTask(pay, payPost, 'ag_analyst', 1, '编码', '已完成幂等 Key 与重试退避，单测 18/18 通过。', { depends_on: [pt1.id], cost_cny: 0.28 })
   refreshCounts(pay)
 
   // 1. 合作：PDF 分析 + 审查（已完成，作为最近会话展示）
@@ -707,8 +702,8 @@ export const workspaceMock: WorkspaceApi = {
       id: uid('r_'), title: input.title?.trim() || '新的合作房间', space: 'team',
       owner_id: MOCK_ME.id, updated_at: now(), last_preview: '', members: [{ ...me(), joined_at: now() }], agents: [],
       repo_url: input.repo_url ?? '', repo_name: repoName, base_branch: input.base_branch ?? 'main',
-      budget_cny: input.budget_cny ?? 100, cost_cny: 0, approval_mode: input.approval_mode ?? 'risky_and_push',
-      phase: 'lobby' as const, policy: { ...DEFAULT_POLICY, approval_mode: input.approval_mode ?? 'risky_and_push' },
+      budget_cny: input.budget_cny ?? 100, cost_cny: 0,
+      phase: 'lobby' as const, policy: { ...DEFAULT_POLICY },
       lobby: { members: [{ user_id: MOCK_ME.id, ready: true, offered: ags.map((a) => a.id) }],
         candidates: ags.map(lobbyAgent), selected: ags.map((a) => a.id), expected_members: 3, started_at: null },
     })
@@ -722,9 +717,6 @@ export const workspaceMock: WorkspaceApi = {
     Object.assign(st.session, patch)
     if (patch.repo_url && !patch.repo_name) {
       st.session.repo_name = patch.repo_url.replace(/^.*[:/]([^/]+\/[^/]+?)(?:\.git)?$/, '$1')
-    }
-    if (patch.approval_mode && st.session.policy) {
-      st.session.policy = { ...st.session.policy, approval_mode: patch.approval_mode }
     }
     touch(st)
     return delay(st.session)
