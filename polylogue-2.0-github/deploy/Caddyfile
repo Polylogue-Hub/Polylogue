@@ -25,6 +25,18 @@
 				header_up -Authorization
 			}
 		}
+		@runner_model {
+			method POST
+			path /api/runner/v1/agent-runs/*/model/responses
+		}
+		handle @runner_model {
+			request_body {
+				max_size 16MB
+			}
+			reverse_proxy backend:8000 {
+				header_up -Authorization
+			}
+		}
 		@backend path /api/* /ws/*
 		handle @backend {
 			request_body {
