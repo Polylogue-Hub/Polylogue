@@ -147,7 +147,7 @@ function Workbench({ id, area }: { id: string; area: Area }) {
             </button>
           ) : (
             <button className="icon-btn sm wb-nav-btn" aria-pressed={panelOpen} onClick={() => setPanel('chat', !panelOpen)} aria-label="切换文件栏" title="切换左侧文件栏">
-              <Icon name="branch" size={15} />
+              <Icon name="folder" size={15} />
             </button>
           )}
         </div>
