@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useRef, useState } from 'react'
 import { runnerApi, type Runner, type RunnerAgent, type RunnerAgentInput, type SessionAgent } from '../api'
 
 const examples = [
@@ -9,6 +9,14 @@ const examples = [
 
 const blank: RunnerAgentInput = { name: '', role: '', runner_id: '', workspace_id: '', driver: '', model: null }
 
+/** N4：新建表单在设备列表到了之后再填默认的设备、工作区和 Driver；已经选了设备就不动。 */
+export function withDeviceDefaults(draft: RunnerAgentInput, devices: Runner[]): RunnerAgentInput {
+  if (draft.runner_id) return draft
+  const first = devices[0]
+  return { ...draft, runner_id: first?.id ?? '', workspace_id: first?.workspaces[0]?.id ?? '',
+    driver: first?.drivers[0]?.name ?? '' }
+}
+
 export function RunnerAgents({ roomId, userId, agents, models, refresh }: {
   roomId: string
   userId: string
@@ -17,6 +25,8 @@ export function RunnerAgents({ roomId, userId, agents, models, refresh }: {
   refresh(): Promise<RunnerAgent[]>
 }) {
   const [devices, setDevices] = useState<Runner[]>([])
+  const [loadingDevices, setLoadingDevices] = useState(false)
+  const loadSeq = useRef(0)
   const [editing, setEditing] = useState<'new' | RunnerAgent | null>(null)
   const [draft, setDraft] = useState<RunnerAgentInput>(blank)
   const [borrowing, setBorrowing] = useState(false)
@@ -28,27 +38,34 @@ export function RunnerAgents({ roomId, userId, agents, models, refresh }: {
   const availableModels = models.filter(model => model.provider_id !== 'anthropic')
   const missingModel = draft.borrow_model_id && !availableModels.some(model => model.agent_id === draft.borrow_model_id)
 
-  useEffect(() => {
-    let current = true
+  // N4：每次打开「新建」或「编辑」都重新取一次设备列表，表单开着时新登记的设备下次打开就能看到。
+  function loadDevices(agent: 'new' | RunnerAgent) {
+    const seq = ++loadSeq.current
+    setLoadingDevices(true)
     runnerApi.devices().then(items => {
-      if (current) setDevices(items.filter(d => !d.revoked_at))
-    }).catch(e => { if (current) setError(e.message) })
-    return () => { current = false }
-  }, [roomId])
+      if (seq !== loadSeq.current) return
+      const list = items.filter(d => !d.revoked_at)
+      setDevices(list)
+      if (agent === 'new') setDraft(current => withDeviceDefaults(current, list))
+    }).catch(e => {
+      if (seq === loadSeq.current) setError('读取设备失败：' + (e as Error).message)
+    }).finally(() => {
+      if (seq === loadSeq.current) setLoadingDevices(false)
+    })
+  }
 
   function edit(agent: 'new' | RunnerAgent) {
     setError('')
     setEditing(agent)
     setBorrowing(agent !== 'new' && Boolean(agent.borrow_model?.id ?? agent.borrow_model_id))
     if (agent === 'new') {
-      const first = devices[0]
-      setDraft({ ...blank, runner_id: first?.id ?? '', workspace_id: first?.workspaces[0]?.id ?? '',
-        driver: first?.drivers[0]?.name ?? '' })
+      setDraft(blank)
     } else {
       const { name, role, runner_id, workspace_id, driver, model, borrow_model } = agent
       setDraft({ name, role, runner_id, workspace_id, driver, model,
         borrow_model_id: borrow_model?.id ?? agent.borrow_model_id })
     }
+    loadDevices(agent)
   }
 
   async function save() {
@@ -99,19 +116,19 @@ export function RunnerAgents({ roomId, userId, agents, models, refresh }: {
         onChange={e => setDraft({ ...draft, role: e.target.value })} /></label>
       <div className="row gap2">{examples.map(([name, role]) => <button type="button" className="btn sm"
         key={name} onClick={() => setDraft({ ...draft, name: draft.name || name, role })}>{name}</button>)}</div>
-      <label>设备 <select required value={device?.id ?? ''} onChange={e => {
+      <label>设备 <select required disabled={loadingDevices} value={device?.id ?? ''} onChange={e => {
         const next = devices.find(d => d.id === e.target.value)
         setDraft({ ...draft, runner_id: next?.id ?? '', workspace_id: next?.workspaces[0]?.id ?? '', driver: next?.drivers[0]?.name ?? '' })
       }}>
-        <option value="">选择设备</option>
+        <option value="">{loadingDevices ? '加载中…' : '选择设备'}</option>
         {devices.map(d => <option key={d.id} value={d.id}>{d.name}{d.online ? '' : ' · 离线'}</option>)}
       </select></label>
-      <label>工作区 <select required value={draft.workspace_id} onChange={e => setDraft({ ...draft, workspace_id: e.target.value })}>
-        <option value="">选择工作区</option>
+      <label>工作区 <select required disabled={loadingDevices} value={draft.workspace_id} onChange={e => setDraft({ ...draft, workspace_id: e.target.value })}>
+        <option value="">{loadingDevices ? '加载中…' : '选择工作区'}</option>
         {device?.workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
       </select></label>
-      <label>Driver <select required value={draft.driver} onChange={e => setDraft({ ...draft, driver: e.target.value })}>
-        <option value="">选择 Driver</option>
+      <label>Driver <select required disabled={loadingDevices} value={draft.driver} onChange={e => setDraft({ ...draft, driver: e.target.value })}>
+        <option value="">{loadingDevices ? '加载中…' : '选择 Driver'}</option>
         {device?.drivers.map(d => <option key={d.name} value={d.name}>{d.name}</option>)}
       </select></label>
       <label>模型来源 <select value={borrowing ? 'room' : 'local'} onChange={e => setBorrowing(e.target.value === 'room')}>
@@ -128,7 +145,7 @@ export function RunnerAgents({ roomId, userId, agents, models, refresh }: {
       </select></label> : <label>模型 <input placeholder="Driver 默认模型" value={draft.model ?? ''}
         onChange={e => setDraft({ ...draft, model: e.target.value || null })} /></label>}
       <div className="row gap2">
-        <button className="btn btn-pri sm" disabled={busy}>保存</button>
+        <button className="btn btn-pri sm" disabled={busy || loadingDevices}>保存</button>
         <button type="button" className="btn sm" disabled={busy} onClick={() => setEditing(null)}>取消</button>
       </div>
     </form>}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { runnerApi, type AgentRun, type AgentRunEvent, type Runner, type RunnerEvent, type Session } from '../api'
+import { runnerApi, type AgentRun, type AgentRunEvent, type RunnerEvent, type Session } from '../api'
 import { runInProgress, runStatus as labels, unpublishedReason } from './RunCard'
 
 type Subscribe = (fn: (event: RunnerEvent) => void) => () => void
@@ -69,22 +69,14 @@ export function AgentRunPanel({ room, userId, runs, version, subscribe, focusRun
   room: Session; userId: string; runs: AgentRun[]; version: number; subscribe: Subscribe
   focusRun?: { id: string } | null
 }) {
-  const [devices, setDevices] = useState<Runner[]>([])
   const [saved, setSaved] = useState<AgentRun[]>([])
   const [selected, setSelected] = useState('')
-  const [deviceId, setDevice] = useState('')
-  const [workspace, setWorkspace] = useState('')
-  const [driver, setDriver] = useState('')
-  const [prompt, setPrompt] = useState('')
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [continued, setContinued] = useState('')
   const [copied, setCopied] = useState('')
-  const requestId = useRef({ key: '', id: '' })
   useEffect(() => {
     let valid = true
-    Promise.all([runnerApi.devices(), runnerApi.list(room.id)]).then(([items, history]) => {
-      if (valid) { setDevices(items); setSaved(history) }
+    runnerApi.list(room.id).then(history => {
+      if (valid) setSaved(history)
     }).catch(e => { if (valid) setError(e.message) })
     return () => { valid = false }
   }, [room.id, version])
@@ -96,55 +88,12 @@ export function AgentRunPanel({ room, userId, runs, version, subscribe, focusRun
     runs.forEach(r => { if (r.last_seq >= (map.get(r.id)?.last_seq ?? 0)) map.set(r.id, r) })
     return [...map.values()].sort((a,b) => b.created_at.localeCompare(a.created_at))
   }, [runs, saved])
-  const online = devices.filter(d => d.online && !d.revoked_at)
-  const device = online.find(d => d.id === deviceId) || online[0]
-  // 接手：只能在同一个仓库的克隆里继续，所以工作区按远端过滤。
-  const source = all.find(r => r.id === continued && r.handoff)
-  const spaces = (device?.workspaces || []).filter(w => !source || (w.remote?.id && w.remote.id === source.remote_id))
-  const ws = spaces.find(w => w.id === workspace) || spaces[0]
   const tasks = new Map<string, AgentRun[]>()
   all.forEach(r => tasks.set(r.task_id || r.id, [...(tasks.get(r.task_id || r.id) || []), r]))
-  const available = device?.drivers.filter(d => d.available) || []
-  const drv = available.find(d => d.name === driver) || available[0]
   const chosen = all.find(r => r.id === selected) || all[0]
   const remember = (r: AgentRun) => setSaved(prev => [...prev.filter(x => x.id !== r.id), r])
+  // 运行由 Work 区的发言框发起；接手走运行卡片上的「接着做」。
   return <section className="col gap3"><h3>Agent 运行</h3>
-    <form className="col gap2" onSubmit={async e => {
-      e.preventDefault()
-      if (!device || !ws || !drv) return
-      const form = new FormData(e.currentTarget)
-      const input = { runner_id: device.id, workspace_id: ws.id, driver: drv.name, prompt: prompt.trim(),
-        base_ref: String(form.get('base') || room.base_branch || 'main'), model: String(form.get('model') || '') || undefined,
-        mode: source ? 'workspace_write' as const : form.get('mode') as 'read_only' | 'workspace_write',
-        timeout_s: Number(form.get('timeout')), ...(source ? { continue_from: source.id } : {}) }
-      const key = JSON.stringify(input)
-      if (requestId.current.key !== key) requestId.current = { key, id: crypto.randomUUID() }
-      setBusy(true); setError('')
-      try {
-        const run = await runnerApi.create(room.id, { ...input, client_id: requestId.current.id })
-        remember(run); setSelected(run.id); setPrompt(''); setContinued(''); requestId.current.key = ''
-      } catch (err) { setError((err as Error).message) } finally { setBusy(false) }
-    }}>
-      {source && <p className="card">接手 <code>{source.work_branch}</code>：在同一条分支上继续，结果推送到同一个远端。
-        <button type="button" className="btn sm" onClick={() => setContinued('')}>改为新任务</button></p>}
-      <label>设备 <select value={device?.id || ''} onChange={e => setDevice(e.target.value)}>
-        {online.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
-      {!online.length && <small>请在设置中添加设备并启动 Runner。</small>}
-      <button type="button" className="btn sm" onClick={() => runnerApi.devices().then(setDevices).catch(e => setError(e.message))}>刷新设备</button>
-      <label>工作区 <select value={ws?.id || ''} onChange={e => setWorkspace(e.target.value)}>
-        {spaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
-      {source && device && !spaces.length && <small role="alert">这台设备上没有这个仓库的工作区。请先在本机克隆同一个远端，并用 workspace add 登记。</small>}
-      <label>Driver <select value={drv?.name || ''} onChange={e => setDriver(e.target.value)}>
-        {available.map(d => <option key={d.name}>{d.name}</option>)}</select></label>
-      <textarea aria-label="运行任务" placeholder="描述要在仓库中完成的任务" required maxLength={15000} value={prompt} onChange={e => setPrompt(e.target.value)} />
-      <details><summary>执行设置</summary><div className="col gap2">
-        {!source && <label>基准分支 <input name="base" defaultValue={room.base_branch || 'main'} /></label>}
-        <label>模型 <input name="model" placeholder="使用 Driver 默认模型" /></label>
-        {!source && <label>权限 <select name="mode" defaultValue="workspace_write"><option value="workspace_write">允许修改工作区</option><option value="read_only">只读</option></select></label>}
-        <label>超时（秒） <input name="timeout" type="number" min={60} max={7200} defaultValue={1800} required /></label>
-      </div></details>
-      <button className="btn btn-primary sm" disabled={busy || !prompt.trim() || !ws || !drv || room.phase === 'lobby'}>{source ? '接手并运行' : '下发运行'}</button>
-    </form>
     {error && <p role="alert">{error}</p>}
     {all.length > 0 && <label>运行记录 <select value={chosen?.id} onChange={e => setSelected(e.target.value)}>
       {[...tasks.values()].map(group => group.length === 1
@@ -166,8 +115,7 @@ export function AgentRunPanel({ room, userId, runs, version, subscribe, focusRun
           <pre style={{ overflow: 'auto', margin: 0 }}>{chosen.handoff.pull_command}</pre>
           <div className="row gap2"><button type="button" className="btn sm" onClick={() => navigator.clipboard.writeText(chosen.handoff!.pull_command)
             .then(() => setCopied(chosen.id), () => setError('复制失败，请手动选择命令复制'))}>{copied === chosen.id ? '已复制' : '复制拉取命令'}</button>
-            {chosen.handoff.compare_url && <a className="btn sm" href={chosen.handoff.compare_url} target="_blank" rel="noreferrer">在 GitHub 上开 PR</a>}
-            <button type="button" className="btn btn-primary sm" onClick={() => setContinued(chosen.id)}>接手</button></div></div>
+            {chosen.handoff.compare_url && <a className="btn sm" href={chosen.handoff.compare_url} target="_blank" rel="noreferrer">在 GitHub 上开 PR</a>}</div></div>
           : null}</div>}
       {!chosen.handoff && !runInProgress(chosen) && <small>{unpublishedReason(chosen)}</small>}
     </>}

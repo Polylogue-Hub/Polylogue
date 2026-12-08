@@ -9,9 +9,9 @@ import { Avatar } from './Avatar'
 import { Icon } from './Icon'
 import { MemoryPanel } from './MemoryPanel'
 import { RunCard } from './RunCard'
+import { RunComposer } from './RunComposer'
 import { RunnerAgents } from './RunnerAgents'
 import { TASK_STATUS } from './Timeline'
-import { WorkComposer } from './WorkComposer'
 
 type DrawerTab = 'runs' | 'memory' | 'models' | 'people'
 type Bench = ReturnType<typeof useBench>
@@ -88,21 +88,14 @@ export function WorkArea({
           </div>
         </div>
 
-        <WorkComposer
+        <RunComposer
           sessionId={s.id}
-          agents={[]}
           runnerAgents={runnerAgents}
           refreshRunnerAgents={refreshRunnerAgents}
           continuedRun={continuedRun}
           onClearContinuedRun={() => setContinuedRun(null)}
           onRun={agent_run => { stick.current = true; apply({ type: 'agent_run', agent_run }) }}
-          files={[]}
-          team
           disabled={disabled}
-          attached={[]}
-          setAttached={() => {}}
-          relay={null}
-          onClearRelay={() => {}}
         />
       </main>
 
