@@ -7,7 +7,6 @@ services:
       DATABASE_PATH: /data/roundtable.db
       WORKBENCH_DATA: /data/workbench
       SESSION_COOKIE_SECURE: "1"
-      SANDBOX_ENABLED: "0"
       GATEWAY_TOKEN: ${GATEWAY_TOKEN:-}
     volumes:
       - app-data:/data
