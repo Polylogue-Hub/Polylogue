@@ -215,6 +215,12 @@ export function useBench(sessionId: string) {
     listeners.current.add(listener)
     return () => { listeners.current.delete(listener) }
   }, [])
+  // 服务端推来的房间事件（不含运行过程的增量），供未读提示判断
+  const eventListeners = useRef(new Set<(event: SessionEvent) => void>())
+  const subscribeEvents = useCallback((listener: (event: SessionEvent) => void) => {
+    eventListeners.current.add(listener)
+    return () => { eventListeners.current.delete(listener) }
+  }, [])
   const refreshRef = useRef(refreshSessions)
   refreshRef.current = refreshSessions
 
@@ -237,6 +243,7 @@ export function useBench(sessionId: string) {
           return
         }
         if (e.type === 'error') toast(e.message)
+        eventListeners.current.forEach(listener => listener(e))
         dispatch(e)
       },
     })
@@ -244,5 +251,5 @@ export function useBench(sessionId: string) {
   }, [sessionId, toast])
 
   const apply = useCallback((e: SessionEvent) => dispatch(e), [])
-  return { ...bench, conn, apply, subscribeRuns }
+  return { ...bench, conn, apply, subscribeRuns, subscribeEvents }
 }

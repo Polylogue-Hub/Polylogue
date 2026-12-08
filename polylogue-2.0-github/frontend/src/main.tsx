@@ -70,7 +70,7 @@ async function bootstrap() {
 
                   <Route element={<RequireAuth><Layout /></RequireAuth>}>
                     <Route path="/" element={<HomePage />} />
-                    <Route path="/s/:id" element={<Suspense fallback={<Fallback label="加载工作台…" />}><WorkbenchPage /></Suspense>} />
+                    <Route path="/s/:id/*" element={<Suspense fallback={<Fallback label="加载工作台…" />}><WorkbenchPage /></Suspense>} />
                     <Route path="/reviews" element={<Suspense fallback={<Fallback label="加载审阅页…" />}><ReviewsPage /></Suspense>} />
                     <Route path="/notifications" element={<Suspense fallback={<Fallback />}><NotificationsPage /></Suspense>} />
                     <Route path="/me" element={<Suspense fallback={<Fallback />}><SettingsPage /></Suspense>} />
