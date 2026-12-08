@@ -5,7 +5,79 @@
 
 先读 [phase1-plan.md](phase1-plan.md)，它是第一阶段的方案、协议契约和验收标准。本文只补充方案里没有的东西：分工、当前进度、待修问题、这台电脑上实测出来的环境事实。
 
-## 0. 当前状态（2026-12-08，阶段 4B 借用模型）
+## 0. 当前状态（2026-12-08，阶段 5A Work / Chat 分区）
+
+分支为 `feat/runner-phase5-workchat`，从 `feat/runner-phase4-model` @ `3893fe0`（4B 验收文档提交）切出。4B 的 C10 待修、未合并，本分支没有合入 `main`。方案见 [phase5-plan.md](phase5-plan.md)，分工见 [handoff-astra-phase5.md](handoff-astra-phase5.md)。负责人 2026-12-08 指示，实现由另一个会话替 Astra 完成，规划与验收分工不变。
+
+### 提交
+
+| 提交 | 内容 |
+| --- | --- |
+| `1bb6a5b` | T0。方案、实现交接，路线图阶段 5 一行 |
+| `a0392dc` | T1。`/s/<id>` 是 Work、`/s/<id>/chat` 是 Chat，同一个页面组件、一个连接；未读圆点；顶栏与状态条精简；两区拆成 `WorkArea`、`ChatArea` |
+| `21840ef` | T2。`RunComposer`（只走原 `runMode` 路径）；运行面板去掉直接下发表单、设备读取和「接手」按钮；N4 |
+| `f7c7379` | T3。`ChatComposer`（只发 `direct`、不带 `branch_id`、不读写 `session_flows`） |
+| `c94b481` | T4。首页、大厅、侧栏与底栏、路由、助手、通知页、模型表单、团队页的旧入口；删除被拆分的 `WorkComposer.tsx` |
+| `a83747d` | T5。`frontend/tests/phase5-areas.test.mjs`；Chat 文件栏按钮换成文件夹图标 |
+| `fae64c7` | T6。`backend/tests/test_room_integration.py` |
+| T7 | README、更新日志和本节 |
+
+### 测试（本机 Git Bash，后端用 `polylogue-src\review\venv` 的解释器）
+
+| 套件 | 切出分支后、改代码前 | T6 之后 |
+| --- | --- | --- |
+| 预检 | `make_testbed.py build --force` 成功，`git clone --mirror testbed/origin.git` 成功 | — |
+| 后端 `pytest -q` | 124 项、56 个子测试通过（8 分 15 秒） | 125 项、56 个子测试通过（7 分 28 秒），多出的一项是 T6 |
+| Runner `unittest` | 87 项，跳过 1 项 | 87 项，跳过 1 项 |
+| 节点 `unittest` | 3 项 | 3 项 |
+| 前端 | `tsc -b`、构建、`node --test tests/` 2 项 | `npm ci`、`tsc -b`、构建、`node --test tests/` 6 项 |
+
+这台机器上 git 本地传输和 TestClient 都能用，没有遇到交接文档里提到的沙箱限制，也没有出现 `WinError 32`。T5 的四项测试做过变异核对：分别让 Chat 带上 `branch_id`、改用 `pipe`、Runner 不去掉 `@名称`、重试不复用 `client_id`、打开表单不重新取设备、把自己的帖子算作未读，每次都有对应用例失败。
+
+### 方案第 9 节自查
+
+| 标准 | 情况 |
+| --- | --- |
+| C1 | 四套测试全部通过（见上表）。`git diff --name-status 3893fe0..HEAD` 在测试目录下只有两个新增文件，没有改动已有断言 |
+| C2 | `git diff --stat 3893fe0..HEAD -- polylogue-2.0-github/backend/app polylogue-2.0-github/runner polylogue-2.0-github/node` 为空 |
+| C3 | 模拟模式加无头 Chrome 核对：两个地址各进对应的区，页签、后退、前进都对，`/s/<id>/xyz` 回到 `/s/<id>`。在 Work 关掉抽屉、切到 Chat 再回来，抽屉仍是关的，说明外壳没有重新挂载，`useBench` 的连接只依赖房间号。真实后端下的 WebSocket 连接数留给审查方 |
+| C4 | 模拟模式：中栏只有运行卡片；@ 列表和芯片只有自己的 Runner Agent；@ 发起后卡片上的任务描述去掉了 `@名称`；抽屉只有运行、记忆、模型、成员，默认运行。取消、查看过程、「接着做」的代码原样搬过来，留给审查方按阶段 3 的 C8 清单重测 |
+| C5 | 模拟模式：全部帖子都显示，旧帖子带「流水线」标签；没有模式切换；@ 模型 Agent 收到回复；上传、投递目标、文件栏、预览正常。`flow` 为 `direct`、不带 `branch_id` 由 T5 测试核对。私有附件规则的代码原样搬过来，没有在浏览器里单独走 |
+| C6 | 模拟模式：侧栏只剩任务、通知、团队、用量、技能、我的；`/reviews`、`/agent-map` 回到首页；建房间没有协作方式和审批档位；大厅没有审批档位和「独立 Worktree」；团队页没有角色预设表；模型表单的角色说明是普通文本框 |
+| C7 | T5 测试用替身接口核对：表单开着时登记设备，关掉再点「新建」会重新取到并自动选中第一台；列表没到时显示「加载中…」、不能保存；取失败时报错、不清空已填名称。真实设备登记留给审查方 |
+| C8 | 留给审查方。模拟模式下未读圆点已核对：在 Work 时模型回复到达，Chat 亮；切过去清掉；在 Chat 时运行状态变化，Work 亮 |
+| C9 | 留给审查方。模拟模式 390×844 截图：页签在标题下一行，Work 能打开抽屉并打开「新建」表单，Chat 能打开文件栏 |
+| C10 | 两个测试文件都在，按方案第 7 节六步和 T5 的四项断言 |
+
+### 交接文档第 5 节的既有行为
+
+| 行为 | 怎么保证 |
+| --- | --- |
+| 只能 @ 自己的 Runner Agent、离线不可选、去掉 `@名称`、重试复用 `client_id` | `RunComposer` 逐行搬自原 `runMode` 路径，只删去模型 Agent 与附件分支；T5 测试驱动真实组件核对后三项 |
+| 「接着做」提示条、远端一致、唯一候选自动选中 | 原 112–129 行的效果和 `choices` 过滤原样搬入 `RunComposer` |
+| 运行卡片 | `RunCard.tsx` 未改 |
+| 事件补拉和增量 | `AgentRunPanel.tsx` 的 `Timeline` 未改，只删了表单 |
+| Runner Agent 新建、编辑、删除、借用模型、示例分工 | `RunnerAgents.tsx` 只改了取设备的时机与加载、出错状态（N4） |
+| 共享记忆 | `MemoryPanel.tsx` 未改 |
+| 附件、投递、私有附件、预览 | `ChatComposer` 逐行搬自原发帖路径；`Files.tsx` 未改 |
+| 离线发件箱、预算拦截、接力 | `state/outbox.ts` 未改，发件箱由外壳持有，气泡在 Chat；预算拦截和接力原样搬入 `ChatComposer` |
+| 大厅 | 只删了审批档位、摘要和「独立 Worktree」 |
+
+### 偏离
+
+1. T1：抽屉和文件栏的开关放在外壳、按区各记一份（方案 4.6 放在各区），因为按钮在顶栏；好处是切区后保留开关。T1 同时去掉了房间页里属于 4.4 的入口（审批、流程进度、任务分支、中栏头、房间事件、工作副本、验收、审批页签）和两区的空状态，没有留到 T4。
+2. T2：`RunnerAgents` 不再在挂载时取设备，只在打开表单时取；错误显示在原有的错误位置（表单下方），文字加了「读取设备失败：」前缀。
+3. T4：除方案列出的行，还删了助手知识库里讲合并验证、合并队列、意图声明、借出验收、审阅过期、审批、Agent 地图的七条和快捷问题里对应的四条（否则快捷问题会取到空条目），助手图标上的待审批计数，侧栏最近房间上的待审批角标，以及首页、知识库里宣传这些功能的文案。
+4. T5：`runnerMock.ts`、`workspaceMock.ts` 不需要改，模拟发帖本来就接受 `direct` 且不要求 `branch_id`。
+5. 未读规则里，新出现的任务也算「状态变了」（从无到有），新运行同理。
+
+### 留给 5B 或负责人
+
+- 已没有任何引用、可在 5B 删除的前端文件：`pages/Reviews.tsx`、`pages/AgentMap.tsx`、`components/WorktreePanel.tsx`、`PrivateVerifyPanel.tsx`、`RolePicker.tsx`（连同只被它引用的 `api/rolePresets.ts`）。通知页的审批与私下验收列表按方案保留到 5B，所以 `ApprovalPanel.tsx` 和它引用的 `RoomLinks.tsx` 仍在用。
+- 登录页的宣传卡片仍写着「审阅结论追踪」（`Login.tsx` 102 行），没有动。
+- 「自动委托」仍默认开启（方案 R7），房主可在状态条关掉。
+
+## 阶段 4B 状态归档（2026-12-08，阶段 4B 借用模型）
 
 分支为 `feat/runner-phase4-model`，基线为合并 4A 的 `931781a`。负责人已确认方案第 11 节的七项实现决定。方案见 [phase4b-plan.md](phase4b-plan.md)，分工见 [handoff-astra-phase4b.md](handoff-astra-phase4b.md)。
 
