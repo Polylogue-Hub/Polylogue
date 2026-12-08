@@ -99,10 +99,8 @@ def create_app(settings: Settings | None = None):
         return failure(exc.status, exc.code, exc.message, exc.detail)
 
     @app.exception_handler(RequestValidationError)
-    async def invalid_request(request: Request, _exc: RequestValidationError):
-        path = request.url.path
-        status = 422 if path == "/api/role-presets" or path.startswith("/api/role-presets/") else 400
-        return failure(status, "invalid_request", "请求字段无效")
+    async def invalid_request(_request: Request, _exc: RequestValidationError):
+        return failure(400, "invalid_request", "请求字段无效")
 
     @app.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException):

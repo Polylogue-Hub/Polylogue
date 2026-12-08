@@ -625,10 +625,6 @@ svg.i { flex: none; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-
 .quota i { display: block; height: 100%; border-radius: 9px; }
 .acard-foot { padding-top: 6px; border-top: 1px solid var(--border); }
 .acard-acts { padding-top: 4px; }
-.roletbl { width: 100%; border-collapse: collapse; font-size: 12px; }
-.roletbl th { text-align: left; font-weight: 500; color: var(--mfg); font-size: 11px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-.roletbl td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-.roletbl tr:last-child td { border-bottom: 0; }
 
 /* ---------- 账单与分摊 Billing ---------- */
 .bgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
@@ -752,18 +748,9 @@ svg.i { flex: none; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-
 .add-row { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 7px; background: var(--card); border: 1px solid var(--border); text-align: left; font-size: 12px; }
 .add-row:hover { border-color: var(--pri); }
 
-/* 角色选择器 */
-.role-picker { display: flex; flex-direction: column; gap: 8px; }
-.rp-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.rp-label { font-size: 11px; color: var(--mfg); min-width: 52px; }
 .preset-chips { display: flex; gap: 5px; flex-wrap: wrap; flex: 1; }
 .chip { padding: 3px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); font-size: 11.5px; color: var(--ink-2); }
 .chip[aria-pressed="true"] { border-color: var(--pri); color: var(--pri); background: color-mix(in srgb, var(--pri) 14%, var(--bg)); }
-.rp-foot { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; }
-.rp-save { display: flex; gap: 6px; }
-.rp-manage { list-style: none; display: flex; flex-direction: column; gap: 6px; }
-.rp-manage li { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
-.rp-manage small { display: block; font-size: 11px; color: var(--mfg); }
 
 /* 文件预览弹窗 */
 .pv-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }

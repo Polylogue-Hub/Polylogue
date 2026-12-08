@@ -106,20 +106,6 @@ class AgentKey(Input):
     fan_group_id: FanGroupId | None = None
 
 
-RoleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16)]
-RolePrompt = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)]
-
-
-class RolePresetCreate(Input):
-    name: RoleName
-    prompt: RolePrompt
-
-
-class RolePresetPatch(Input):
-    name: RoleName | None = None
-    prompt: RolePrompt | None = None
-
-
 class SessionCreate(Input):
     space: Literal["team"] = "team"
     title: Name | None = None
@@ -451,69 +437,6 @@ async def agent_pool(user=Depends(current_user), state=Depends(work)):
             entry["credential"] = item.get("credential")
         pool.append(entry)
     return pool
-
-
-ROLE_PRESETS = "wb_role_presets"
-
-
-def owner_roles(db, uid):
-    return [item for item in db.list(ROLE_PRESETS) if item["owner_id"] == uid]
-
-
-def owned_role(db, ident, uid):
-    item = db.get(ROLE_PRESETS, ident)
-    if not item or item["owner_id"] != uid:
-        raise missing()
-    return item
-
-
-def role_view(item):
-    return public({key: item[key] for key in ("id", "name", "prompt")})
-
-
-def check_role_name(roles, name, except_id=None):
-    if any(item["id"] != except_id and item["name"] == name for item in roles):
-        raise ApiError(409, "duplicate", "已有同名角色")
-
-
-@wb.get("/api/role-presets")
-async def list_role_presets(user=Depends(current_user), state=Depends(work)):
-    return [role_view(item) for item in sorted(owner_roles(state.db, user["id"]), key=lambda item: item["created_at"])]
-
-
-@wb.post("/api/role-presets", status_code=201)
-async def create_role_preset(data: RolePresetCreate, user=Depends(current_user), state=Depends(work)):
-    db, uid = state.db, user["id"]
-    with db.transaction():
-        roles = owner_roles(db, uid)
-        check_role_name(roles, data.name)
-        if len(roles) >= 50:
-            raise ApiError(400, "role_limit", "最多保存 50 个自定义角色")
-        at = stamp()
-        item = dict(**data.model_dump(), id=new_id("rp"), owner_id=uid, created_at=at, updated_at=at)
-        db.put(ROLE_PRESETS, item["id"], item)
-    return role_view(item)
-
-
-@wb.patch("/api/role-presets/{ident}")
-async def update_role_preset(ident: str, data: RolePresetPatch, user=Depends(current_user), state=Depends(work)):
-    db, uid = state.db, user["id"]
-    with db.transaction():
-        item = owned_role(db, ident, uid)
-        changes = data.model_dump(exclude_none=True)
-        if "name" in changes:
-            check_role_name(owner_roles(db, uid), changes["name"], ident)
-        if changes:
-            item.update(changes, updated_at=stamp())
-            db.put(ROLE_PRESETS, ident, item)
-    return role_view(item)
-
-
-@wb.delete("/api/role-presets/{ident}", status_code=204)
-async def delete_role_preset(ident: str, user=Depends(current_user), state=Depends(work)):
-    with state.db.transaction():
-        owned_role(state.db, ident, user["id"])
-        state.db.delete(ROLE_PRESETS, ident)
 
 
 @wb.get("/api/agents/{aid}/billing")
