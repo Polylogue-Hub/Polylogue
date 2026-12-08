@@ -5,10 +5,10 @@ import type { useOutbox } from '../state/outbox'
 import { useSession } from '../state/session'
 import { useToast } from '../state/toast'
 import type { useBench } from '../state/workspace'
+import { ChatComposer } from './ChatComposer'
 import { FileList, FilePreview } from './Files'
 import { Icon } from './Icon'
 import { Thread, type Lookup } from './Timeline'
-import { WorkComposer } from './WorkComposer'
 
 type Bench = ReturnType<typeof useBench>
 type Outbox = ReturnType<typeof useOutbox>
@@ -161,14 +161,9 @@ export function ChatArea({
           </div>
         </div>
 
-        <WorkComposer
+        <ChatComposer
           sessionId={s.id}
           agents={s.agents}
-          runnerAgents={[]}
-          refreshRunnerAgents={async () => []}
-          continuedRun={null}
-          onClearContinuedRun={() => {}}
-          onRun={() => {}}
           files={b.files}
           team
           disabled={disabled}
