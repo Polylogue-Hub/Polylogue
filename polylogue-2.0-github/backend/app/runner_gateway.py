@@ -131,21 +131,15 @@ def allowed_body(body, model):
 
 
 class UpstreamResponse:
-    def __init__(self, response, connection, transport):
+    def __init__(self, response, connection):
         self.response = response
         self.connection = connection
-        self.transport = transport
 
     def read(self, limit):
         return self.response.read(limit)
 
     def readline(self, limit):
         return self.response.readline(limit)
-
-    def interrupt(self):
-        # Wake a blocking read without closing the file from a second thread.
-        with suppress(OSError):
-            self.transport.shutdown(socket.SHUT_RDWR)
 
     def close(self):
         try:
@@ -154,7 +148,7 @@ class UpstreamResponse:
             self.connection.close()
 
 
-def open_upstream(model, key, body):
+def open_upstream(model, key, body, *, on_transport=None):
     url = urlsplit(model["base_url"])
     path = url.path.rstrip("/")
     if not path.endswith("/responses"):
@@ -162,8 +156,9 @@ def open_upstream(model, key, body):
     connection = public_https(url.hostname, url.port or 443)
     try:
         connection.connect()
-        transport = connection.sock
-        transport.settimeout(300)
+        connection.sock.settimeout(300)
+        if on_transport is not None:
+            on_transport(connection.sock)
         connection.putrequest("POST", path, skip_accept_encoding=True)
         for name, value in {
             "Authorization": "Bearer " + key, "Content-Type": "application/json",
@@ -175,7 +170,7 @@ def open_upstream(model, key, body):
     except BaseException:
         connection.close()
         raise
-    return response.status, UpstreamResponse(response, connection, transport)
+    return response.status, UpstreamResponse(response, connection)
 
 
 def rejected_response(status, response, model, key):
@@ -251,14 +246,21 @@ class RelayResponse(StreamingResponse):
         self.queue = Queue(maxsize=8)
         self.done = Event()
         self.drain_until = None
-        self.upstream = None
+        self.transport = None
 
     def expired(self):
         return self.drain_until is not None and monotonic() >= self.drain_until
 
     def interrupt_upstream(self):
-        if self.upstream is not None and not self.done.is_set():
-            self.upstream.interrupt()
+        if self.transport is not None and not self.done.is_set():
+            # Wake a blocking send or read without closing the file from this thread.
+            with suppress(OSError):
+                self.transport.shutdown(socket.SHUT_RDWR)
+
+    def set_transport(self, transport):
+        self.transport = transport
+        if self.expired():
+            self.interrupt_upstream()
 
     def emit(self, line):
         while self.drain_until is None:
@@ -294,8 +296,7 @@ class RelayResponse(StreamingResponse):
 
     def receive_upstream(self):
         try:
-            status, response = open_upstream(self.model, self.key, self.body)
-            self.upstream = response
+            status, response = open_upstream(self.model, self.key, self.body, on_transport=self.set_transport)
             if status == 200:
                 self.dispatch(self.set_ready, None)
                 read_upstream(response, self.key.encode(), self.emit, self.account, expired=self.expired)

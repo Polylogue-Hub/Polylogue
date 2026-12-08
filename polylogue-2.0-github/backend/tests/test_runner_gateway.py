@@ -1,5 +1,7 @@
 from io import BytesIO
 import json
+import socket
+from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -199,8 +201,10 @@ class UpstreamReaderTests(TestCase):
         connection = Mock()
         connection.getresponse.return_value.status = 200
         model = {"base_url": "https://provider.example:8443/v1/responses/"}
+        on_transport = Mock()
+        connection.attach_mock(on_transport, "on_transport")
         with patch.object(gateway, "public_https", return_value=connection) as public_https:
-            status, response = gateway.open_upstream(model, SECRET, b"{}")
+            status, response = gateway.open_upstream(model, SECRET, b"{}", on_transport=on_transport)
         self.assertEqual(status, 200)
         public_https.assert_called_once_with("provider.example", 8443)
         connection.putrequest.assert_called_once_with("POST", "/v1/responses", skip_accept_encoding=True)
@@ -210,5 +214,16 @@ class UpstreamReaderTests(TestCase):
             "User-Agent": "Polylogue/2.0", "Content-Length": "2",
         })
         connection.endheaders.assert_called_once_with(b"{}")
+        on_transport.assert_called_once_with(connection.sock)
+        self.assertLess([call[0] for call in connection.mock_calls].index("on_transport"),
+                        [call[0] for call in connection.mock_calls].index("getresponse"))
         response.close()
         connection.close.assert_called_once_with()
+
+    def test_disconnected_transport_is_interrupted_even_if_headers_are_pending(self):
+        relay = gateway.RelayResponse.__new__(gateway.RelayResponse)
+        relay.done = Event()
+        relay.drain_until = 0
+        transport = Mock()
+        relay.set_transport(transport)
+        transport.shutdown.assert_called_once_with(socket.SHUT_RDWR)
