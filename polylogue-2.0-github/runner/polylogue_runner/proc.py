@@ -32,10 +32,10 @@ def system_executable(name):
     return str(path)
 
 
-def launch(args, cwd):
+def launch(args, cwd, env=None):
     options = (dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt"
                else dict(start_new_session=True))
-    return subprocess.Popen([executable(args[0]), *args[1:]], cwd=cwd, env=environment(),
+    return subprocess.Popen([executable(args[0]), *args[1:]], cwd=cwd, env=environment() if env is None else env,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
 
 

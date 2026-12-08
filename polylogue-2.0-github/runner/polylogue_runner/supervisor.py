@@ -8,6 +8,7 @@ import time
 from . import __version__
 from .client import RemoteError, encode
 from .drivers.base import RunSpec, DriverOutcome, tool_unavailable
+from .model_relay import ModelRelay
 from .protocol import Buffer
 from .workspace import WorkspaceError
 
@@ -17,6 +18,10 @@ logger = logging.getLogger(__name__)
 
 def lease_unavailable(error):
     return error.code in {"runner_token", "lease_lost", "run_closed"}
+
+
+class ModelUnavailable(RuntimeError):
+    code = "driver_unavailable"
 
 
 class Heartbeat:
@@ -113,6 +118,9 @@ class Supervisor:
             from .workspace import origin
             for space, saved in zip(spaces, self.config.data["workspaces"].values()):
                 space["remote"] = origin(saved["path"])
+        if "model" in self.features:
+            payload["features"] = ["model"]
+        if self.features.intersection(("publish", "model")):
             reply = self.client.post("hello", payload)
         return reply
 
@@ -157,6 +165,21 @@ class Supervisor:
 
         return dict(tools=catalog["tools"], tools_hint=catalog["hint"], call_tool=call_tool)
 
+    def confirm_model(self, beat):
+        if "model" not in self.features:
+            return None
+        for attempt in range(3):
+            try:
+                answer = self.client.post(beat.prefix + "model", {"fencing_token": beat.token})
+                if isinstance(answer, dict) and "model" in answer:
+                    return answer["model"]
+                break
+            except RemoteError as exc:
+                if 0 < exc.status < 500 or attempt == 2:
+                    break
+                time.sleep(1)
+        raise ModelUnavailable("Could not confirm the model for this run")
+
     def execute(self, run, lease):
         ident = run["id"]
         if "publish" not in self.features or not run.get("publish"):
@@ -167,7 +190,7 @@ class Supervisor:
         # error can still be reported with the current lease.
         sink = Buffer(self.client.token, self.config.home / "worktrees" / ident, self.config.home)
         beat = Heartbeat(self.client, ident, lease, sink, self.interval)
-        tree = handle = result = None
+        tree = handle = result = relay = None
         outcome = DriverOutcome("failed", error=dict(code="internal", message="Run did not finish"))
         status = "failed"
         beat.thread.start()
@@ -184,14 +207,22 @@ class Supervisor:
                     prompt = self.workspace.handoff_hint(tree, handoff) + prompt
                 sink.emit("run.started", driver=info.name, driver_version=info.version, model=run["model"],
                           base_sha=tree.base_sha, work_branch=run["work_branch"])
-                spec = RunSpec(ident, prompt, run["model"], run["policy"]["mode"], run["policy"]["timeout_s"],
-                               **self.tool_options(beat, sink))
+                options = self.tool_options(beat, sink)
+                model = self.confirm_model(beat)
                 if tree.kept:
                     sink.emit("warning", message="The local task branch had commits that are not on the remote. "
                               f"They are kept on branch {tree.kept}; this run starts from the remote.")
                 if beat.lost.is_set() or beat.cancel.is_set() or beat.rejection is not None:
                     outcome = DriverOutcome("interrupted")
                 else:
+                    if model is not None:
+                        try:
+                            relay = ModelRelay(self.client, beat.prefix + "model/responses", beat.token)
+                        except OSError:
+                            raise ModelUnavailable("Could not start the local model relay") from None
+                        sink.add_credential(relay.options["key"])
+                    spec = RunSpec(ident, prompt, run["model"], run["policy"]["mode"], run["policy"]["timeout_s"],
+                                   model_relay=relay.options if relay else None, **options)
                     handle = driver.start(spec, location, sink)
                     outcome = self.wait_for_driver(handle, spec, beat)
             if outcome.status == "completed":
@@ -205,8 +236,12 @@ class Supervisor:
             outcome = DriverOutcome("failed", error=dict(code=getattr(exc, "code", "internal"), message=str(exc)))
         finally:
             try:
-                if handle and handle.wait(0) is None:
-                    handle.kill()
+                try:
+                    if handle and handle.wait(0) is None:
+                        handle.kill()
+                finally:
+                    if relay:
+                        relay.close()
                 if tree:
                     if beat.lost.is_set():
                         self.workspace.discard(tree)

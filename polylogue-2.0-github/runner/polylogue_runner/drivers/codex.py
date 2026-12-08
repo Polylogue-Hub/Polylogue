@@ -28,6 +28,29 @@ def failure(detail, default="driver_failed"):
     return DriverOutcome("failed", error=dict(code=code, message=text[-8000:]))
 
 
+def launch_codex(cwd, relay):
+    if relay is None:
+        return launch(["codex", "app-server"], cwd)
+
+    config = {
+        "model_provider": "polylogue",
+        "model_providers.polylogue.name": "Polylogue",
+        "model_providers.polylogue.base_url": relay["base_url"],
+        "model_providers.polylogue.env_key": "PLG_MODEL_RELAY_KEY",
+        "model_providers.polylogue.wire_api": "responses",
+    }
+    args = ["codex"]
+    for name, value in config.items():
+        args.extend(("-c", f"{name}={json.dumps(value)}"))
+    args.append("app-server")
+    env = environment()
+    env["PLG_MODEL_RELAY_KEY"] = relay["key"]
+    # Preserve both spellings on systems where the environment is case-sensitive.
+    for name in ("NO_PROXY", "no_proxy"):
+        env[name] = ",".join(filter(None, (env.get(name), "127.0.0.1,localhost")))
+    return launch(args, cwd, env=env)
+
+
 def item_view(raw, starting, cwd):
     kind = raw["type"]
     if kind in {"userMessage", "hookPrompt"}:
@@ -78,7 +101,7 @@ class CodexHandle:
     def __init__(self, spec, cwd, sink):
         self.spec, self.cwd, self.sink = spec, cwd, sink
         self.sandbox = {"workspace_write":"workspace-write", "read_only":"read-only"}[spec.mode]
-        self.process = launch(["codex", "app-server"], cwd)
+        self.process = launch_codex(cwd, spec.model_relay)
         self.writer = Writer(self.process.stdin)
         self.lock = threading.RLock()
         self.done = threading.Event()

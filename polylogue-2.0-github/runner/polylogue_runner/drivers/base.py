@@ -23,6 +23,7 @@ class RunSpec:
     tools: list[dict] = field(default_factory=list)
     tools_hint: str = ""
     call_tool: Callable[[str, dict], tuple[bool, dict]] | None = None
+    model_relay: dict | None = field(default=None, repr=False)
 
 
 def tool_unavailable():
