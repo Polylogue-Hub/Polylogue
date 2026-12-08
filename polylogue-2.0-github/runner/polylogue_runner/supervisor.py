@@ -7,7 +7,7 @@ import time
 
 from . import __version__
 from .client import RemoteError, encode
-from .drivers.base import RunSpec, DriverOutcome
+from .drivers.base import RunSpec, DriverOutcome, tool_unavailable
 from .protocol import Buffer
 from .workspace import WorkspaceError
 
@@ -138,6 +138,25 @@ class Supervisor:
                 if once:
                     return
 
+    def tool_options(self, beat, sink):
+        if "tools" not in self.features:
+            return {}
+        try:
+            catalog = self.client.post(beat.prefix + "tools", {"fencing_token": beat.token})
+        except RemoteError as exc:
+            sink.emit("warning", message=f"Shared memory tools are unavailable: {exc.code}")
+            return {}
+
+        def call_tool(name, arguments):
+            try:
+                reply = self.client.post(beat.prefix + "tools/call", dict(
+                    fencing_token=beat.token, name=sink.clean(name), arguments=sink.clean(arguments, keys=True)))
+            except RemoteError:
+                return tool_unavailable()
+            return (True, reply["result"]) if reply["ok"] else (False, reply["error"])
+
+        return dict(tools=catalog["tools"], tools_hint=catalog["hint"], call_tool=call_tool)
+
     def execute(self, run, lease):
         ident = run["id"]
         if "publish" not in self.features or not run.get("publish"):
@@ -163,13 +182,14 @@ class Supervisor:
                 prompt = run["prompt"]
                 if handoff and run["publish"].get("continue"):
                     prompt = self.workspace.handoff_hint(tree, handoff) + prompt
-                spec = RunSpec(ident, prompt, run["model"], run["policy"]["mode"], run["policy"]["timeout_s"])
-                sink.emit("run.started", driver=info.name, driver_version=info.version, model=spec.model,
+                sink.emit("run.started", driver=info.name, driver_version=info.version, model=run["model"],
                           base_sha=tree.base_sha, work_branch=run["work_branch"])
+                spec = RunSpec(ident, prompt, run["model"], run["policy"]["mode"], run["policy"]["timeout_s"],
+                               **self.tool_options(beat, sink))
                 if tree.kept:
                     sink.emit("warning", message="The local task branch had commits that are not on the remote. "
                               f"They are kept on branch {tree.kept}; this run starts from the remote.")
-                if beat.cancel.is_set() or beat.rejection is not None:
+                if beat.lost.is_set() or beat.cancel.is_set() or beat.rejection is not None:
                     outcome = DriverOutcome("interrupted")
                 else:
                     handle = driver.start(spec, location, sink)

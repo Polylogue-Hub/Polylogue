@@ -1,0 +1,5 @@
+{
+  "fencing_token": 1,
+  "name": "memory_search",
+  "arguments": {"query": "cache"}
+}

@@ -1,7 +1,7 @@
 import json
 import threading
 
-from .base import DriverInfo, DriverOutcome
+from .base import DriverInfo, DriverOutcome, tool_unavailable
 
 
 class MockDriver:
@@ -52,6 +52,15 @@ class MockHandle:
                 if "fail" in step:
                     self.outcome = DriverOutcome("failed", last, error=step["fail"])
                     return
+                if "tool" in step:
+                    name = step["tool"]
+                    ok, payload = spec.call_tool(name, step.get("arguments", {})) if spec.call_tool else tool_unavailable()
+                    result = {"ok": ok, ("result" if ok else "error"): payload}
+                    item = dict(id=str(i + 1), kind="tool_call", title=name)
+                    sink.emit("item.started", item=dict(item, status="in_progress"))
+                    sink.emit("item.completed", item=dict(item, status="completed" if ok else "failed",
+                                                          text=json.dumps(result, ensure_ascii=False)))
+                    continue
                 if "write" in step:
                     target = (cwd / step["write"]).resolve()
                     rel = target.relative_to(cwd)

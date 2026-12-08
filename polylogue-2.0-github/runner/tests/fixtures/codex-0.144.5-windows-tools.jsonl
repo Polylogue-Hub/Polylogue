@@ -1,0 +1,34 @@
+{"id": 1, "result": {"platformFamily": "windows", "platformOs": "windows"}}
+{"id": 2, "result": {"thread": {"id": "fixture-1"}, "sandbox": {"type": "workspaceWrite"}, "approvalPolicy": "never"}}
+{"id": 3, "result": {"turn": {"id": "fixture-2", "status": "inProgress", "items": []}}}
+{"method": "turn/started", "params": {"threadId": "fixture-1", "turn": {"id": "fixture-2", "status": "inProgress", "items": []}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "userMessage", "id": "fixture-3", "content": [{"type": "text", "text": "First call memory_search with the query \"base branch\". Then call memory_write with kind \"decision\" and content \"Runner fixture: tools verified.\". Then reply with one short sentence. Do not run shell commands and do not change files.", "text_elements": []}]}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "userMessage", "id": "fixture-3", "content": [{"type": "text", "text": "First call memory_search with the query \"base branch\". Then call memory_write with kind \"decision\" and content \"Runner fixture: tools verified.\". Then reply with one short sentence. Do not run shell commands and do not change files.", "text_elements": []}]}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "reasoning", "id": "fixture-4", "summary": []}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "reasoning", "id": "fixture-4", "summary": []}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "dynamicToolCall", "id": "fixture-5", "namespace": null, "tool": "memory_search", "arguments": {"query": "base branch", "limit": 10}, "status": "inProgress", "success": null}}}
+{"method": "item/tool/call", "id": 0, "params": {"threadId": "fixture-1", "turnId": "fixture-2", "callId": "fixture-5", "namespace": null, "tool": "memory_search", "arguments": {"query": "base branch", "limit": 10}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "dynamicToolCall", "id": "fixture-5", "namespace": null, "tool": "memory_search", "arguments": {"query": "base branch", "limit": 10}, "status": "completed", "success": true}}}
+{"method": "thread/tokenUsage/updated", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "tokenUsage": {"total": {"totalTokens": 15763, "inputTokens": 15716, "cachedInputTokens": 0, "outputTokens": 47, "reasoningOutputTokens": 15}, "last": {"totalTokens": 15763, "inputTokens": 15716, "cachedInputTokens": 0, "outputTokens": 47, "reasoningOutputTokens": 15}, "modelContextWindow": 258400}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "dynamicToolCall", "id": "fixture-6", "namespace": null, "tool": "memory_write", "arguments": {"kind": "decision", "content": "Runner fixture: tools verified."}, "status": "inProgress", "success": null}}}
+{"method": "item/tool/call", "id": 1, "params": {"threadId": "fixture-1", "turnId": "fixture-2", "callId": "fixture-6", "namespace": null, "tool": "memory_write", "arguments": {"kind": "decision", "content": "Runner fixture: tools verified."}}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "dynamicToolCall", "id": "fixture-6", "namespace": null, "tool": "memory_write", "arguments": {"kind": "decision", "content": "Runner fixture: tools verified."}, "status": "completed", "success": true}}}
+{"method": "thread/tokenUsage/updated", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "tokenUsage": {"total": {"totalTokens": 31663, "inputTokens": 31582, "cachedInputTokens": 0, "outputTokens": 81, "reasoningOutputTokens": 15}, "last": {"totalTokens": 15900, "inputTokens": 15866, "cachedInputTokens": 0, "outputTokens": 34, "reasoningOutputTokens": 0}, "modelContextWindow": 258400}}}
+{"method": "item/started", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "agentMessage", "id": "fixture-7", "text": "", "phase": "final_answer"}}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "已"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "完成"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "："}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "记"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "忆"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "查询"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "与"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "决"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "策"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "写"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "入"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "均"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "成功"}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "itemId": "fixture-7", "delta": "。"}}
+{"method": "item/completed", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "item": {"type": "agentMessage", "id": "fixture-7", "text": "已完成：记忆查询与决策写入均成功。", "phase": "final_answer"}}}
+{"method": "thread/tokenUsage/updated", "params": {"threadId": "fixture-1", "turnId": "fixture-2", "tokenUsage": {"total": {"totalTokens": 47702, "inputTokens": 47603, "cachedInputTokens": 0, "outputTokens": 99, "reasoningOutputTokens": 15}, "last": {"totalTokens": 16039, "inputTokens": 16021, "cachedInputTokens": 0, "outputTokens": 18, "reasoningOutputTokens": 0}, "modelContextWindow": 258400}}}
+{"method": "turn/completed", "params": {"threadId": "fixture-1", "turn": {"id": "fixture-2", "status": "completed", "items": []}}}

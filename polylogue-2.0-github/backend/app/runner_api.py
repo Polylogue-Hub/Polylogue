@@ -9,6 +9,7 @@ from . import runner_models as m, runner_service as s
 from .auth import ApiError, current_user, session_hash
 from .db import new_id, now
 from .permissions import require_can, user_role
+from .workbench_memory import TOOL_CATALOG, call_memory_tool, memory_changed
 from .workbench_state import public
 
 
@@ -35,7 +36,7 @@ runner_router = APIRouter(prefix="/api", route_class=LimitedRoute)
 DEVICE = "/runner/v1"
 LIMITS = dict(claim_wait_s=20, heartbeat_s=5, lease_ttl_s=s.TTL, max_events_per_batch=100, max_body_bytes=200000)
 # A Runner sends the optional v1 additions only after it sees the matching feature here.
-FEATURES = ["publish"]
+FEATURES = ["publish", "tools"]
 
 
 class RunnerHub:
@@ -124,16 +125,54 @@ async def claim(data: m.Claim, request: Request):
             pass
 
 
+def device_run(db, runner, ident):
+    run = db.get(s.RUNS, ident)
+    if not run or run["runner_id"] != runner["id"]:
+        raise ApiError(409, "lease_lost", "Run unavailable to this device")
+    return run
+
+
 def update(request, ident, payload, transition):
     db, notices, instant = request.app.state.db, [], now()
     with db.transaction():
         runner = authenticate(db, request)
-        run = db.get(s.RUNS, ident)
-        if not run or run["runner_id"] != runner["id"]:
-            raise ApiError(409, "lease_lost", "Run unavailable to this device")
+        run = device_run(db, runner, ident)
         answer = transition(db, run, payload.model_dump(), instant, notices)
         touch(db, runner, instant)
     publish(request, notices)
+    return answer
+
+
+def leased_tool_run(db, request, ident, token, instant):
+    runner = authenticate(db, request)
+    run = device_run(db, runner, ident)
+    s.verify_lease(run, token, instant)
+    if run["status"] not in s.LEASED:
+        raise ApiError(409, "lease_lost", "The run no longer has an active lease")
+    touch(db, runner, instant)
+    return run
+
+
+@runner_router.post(DEVICE + "/agent-runs/{ident}/tools")
+async def tools(ident: str, data: m.Tools, request: Request):
+    db = request.app.state.db
+    with db.transaction():
+        leased_tool_run(db, request, ident, data.fencing_token, now())
+    return TOOL_CATALOG
+
+
+@runner_router.post(DEVICE + "/agent-runs/{ident}/tools/call")
+async def call_tool(ident: str, data: m.ToolCall, request: Request):
+    state = request.app.state
+    with state.db.transaction():
+        instant = now()
+        run = leased_tool_run(state.db, request, ident, data.fencing_token, instant)
+        room = state.db.get("wb_rooms", run["session_id"])
+        answer, changed = call_memory_tool(state.db, room, run, data.name, data.arguments, instant)
+        if changed is not None:
+            s.count_memory_write(state.db, run)
+    if changed is not None:
+        memory_changed(state.workbench, room, changed)
     return answer
 
 

@@ -62,6 +62,15 @@ class Claim(Wire):
     wait_s: int = Field(ge=0, le=20)
 
 
+class Tools(Wire):
+    fencing_token: int
+
+
+class ToolCall(Tools):
+    name: str
+    arguments: dict[str, object]
+
+
 class Usage(Wire):
     input_tokens: Count
     output_tokens: Count

@@ -97,6 +97,11 @@ def save(db, run, notices, changed=True):
         notices.append((run["session_id"], {"type": "agent_run", "agent_run": view(run)}))
 
 
+def count_memory_write(db, run):
+    run["_memory_writes"] = run.get("_memory_writes", 0) + 1
+    db.put(RUNS, run["id"], run)
+
+
 def event(db, run, instant, notices, kind, **fields):
     # Reserve the last slot for the terminal event.
     if run["last_seq"] >= MAX_EVENTS - (kind != "run.terminal"):
@@ -135,7 +140,7 @@ def queued(db, room, user, runner, workspace, spec, instant, notices, previous=N
                attempt=0, status="queued",
                error=None, result=None, usage=None, cancel_requested_at=None, cancel_requested_by=None,
                created_at=instant.isoformat(), claimed_at=None, started_at=None, finished_at=None,
-               last_seq=0, events_truncated=False, _lease=None, _last_client_seq=0)
+               last_seq=0, events_truncated=False, _lease=None, _last_client_seq=0, _memory_writes=0)
     event(db, run, instant, notices, "run.queued")
     save(db, run, notices)
     return run

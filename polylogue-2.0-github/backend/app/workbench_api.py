@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from anyio import CancelScope
-from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
@@ -39,7 +39,10 @@ from .workbench_billing import (agent_month_cost, agent_month_costs, cost_overvi
                                 fan_prices, interval, pricing_snapshot, session_spend, usage_summary)
 from .workbench_extensions import BUILTINS, UPLOAD_SIZE, builtin, github_skill, parse_skill, uploaded_skill
 from .workbench_files import UPLOAD_LIMIT, clean_name, extract_archive
-from .workbench_memory import export_memory_markdown, memory_item, memory_view
+from .workbench_memory import (
+    MEMORY_HISTORY, can_edit_memory, create_memory, delete_memory, export_memory_markdown,
+    memory_actor, memory_changed, memory_history, memory_item, memory_view, update_memory,
+)
 from .workbench_models import MODEL_ERRORS, ModelError, check_config, model_request, presets, test_model
 from .workbench_state import (ACTIVE, COLORS, DEFAULT_POLICY, approval_view, can_call_agent, can_decide_approval, derive_repo_name,
                               missing, public, safe_repo_url, session_policy, stamp, visible)
@@ -1772,48 +1775,10 @@ async def decide_approval(rid: str, aid: str, data: ApprovalDecide, request: Req
 
 # ==================== 共享记忆确认与导出 ====================
 
-def restore_memory_predecessor(state, item):
-    if item["scope"] == "session":
-        for older in state.db.room_memory(item["room_id"]):
-            if older.get("superseded_by") == item["id"]:
-                older.update(superseded_by=None, updated_at=stamp())
-                state.db.put("wb_memory", older["id"], older)
-
-
-def save_memory(state, room, item):
-    with state.db.transaction():
-        if item.get("confirmed") is False:
-            restore_memory_predecessor(state, item)
-        if item.get("confirmed") and item.get("_replaces"):
-            old = state.db.get("wb_memory", item.pop("_replaces"))
-            if (old and old["room_id"] == item["room_id"] and old["owner_id"] == item["owner_id"]
-                    and not old["pinned"] and not old["superseded_by"]):
-                old.update(superseded_by=item["id"], updated_at=item["updated_at"])
-                state.db.put("wb_memory", old["id"], old)
-        state.db.put("wb_memory", item["id"], item)
-    memory_changed(state, room, item)
-
-
-def memory_changed(state, room, record):
-    rid = room["id"]
-    if record["scope"] == "user":
-        for member_room in state.db.list("wb_rooms"):
-            if record["owner_id"] in member_room["member_ids"]:
-                state.send(member_room["id"], lambda viewer: dict(type="memory", memory=memory_view(
-                    state, member_room["id"], viewer, owner_id=member_room["owner_id"])),
-                    lambda viewer: viewer == record["owner_id"])
-    else:
-        state.send(rid, lambda viewer: dict(type="memory", memory=memory_view(state, rid, viewer, owner_id=room["owner_id"])))
-
-
 def editable_memory(state, room, mid, uid):
     item = state.db.get("wb_memory", mid)
-    if not item or (
-        item["scope"] == "user" and item["owner_id"] != uid
-        or item["scope"] == "session" and (
-            item["room_id"] != room["id"] or uid not in {room["owner_id"], item["owner_id"]}
-        )
-    ):
+    if (not item or (item["scope"] == "session" and item["room_id"] != room["id"])
+            or not can_edit_memory(item, uid, room["owner_id"])):
         raise missing()
     return item
 
@@ -1823,6 +1788,15 @@ async def session_memory(rid: str, response: Response, user=Depends(current_user
     room = state.room(rid, user["id"])
     response.headers["Cache-Control"] = "private, no-store"
     return memory_view(state, rid, user["id"], owner_id=room["owner_id"])
+
+
+@wb.get("/api/sessions/{rid}/memory/history")
+async def session_memory_history(rid: str, response: Response, memory_id: str | None = None,
+                                 limit: int = Query(50, ge=1, le=200),
+                                 user=Depends(current_user), state=Depends(work)):
+    state.room(rid, user["id"])
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"changes": memory_history(state.db, rid, memory_id, limit)}
 
 
 @wb.get("/api/sessions/{rid}/memory/export")
@@ -1854,7 +1828,9 @@ async def add_memory(rid: str, data: MemoryCreate, user=Depends(current_user), s
         updated_at=instant, superseded_by=None, pinned=False,
         confirmed_by=user["name"] if data.confirmed else None,
     )
-    save_memory(state, room, item)
+    with state.db.transaction():
+        create_memory(state.db, item, memory_actor(uid, user["name"]))
+    memory_changed(state, room, item)
     return memory_item(item)
 
 
@@ -1862,15 +1838,15 @@ async def add_memory(rid: str, data: MemoryCreate, user=Depends(current_user), s
 async def edit_memory(rid: str, mid: str, data: MemoryPatch, user=Depends(current_user), state=Depends(work)):
     uid = user["id"]
     room = state.room(rid, uid)
-    item = editable_memory(state, room, mid, uid)
-    changes = data.model_dump(exclude_none=True)
-    if "content" in changes and changes["content"] != item["content"]:
-        changes.setdefault("confirmed", False)
-        item.pop("_replaces", None)
-    if "confirmed" in changes:
-        changes["confirmed_by"] = user["name"] if changes["confirmed"] else None
-    item.update(changes, updated_at=stamp())
-    save_memory(state, room, item)
+    with state.db.transaction():
+        item = editable_memory(state, room, mid, uid)
+        changes = data.model_dump(exclude_none=True)
+        if "content" in changes and changes["content"] != item["content"]:
+            changes.setdefault("confirmed", False)
+        if "confirmed" in changes:
+            changes["confirmed_by"] = user["name"] if changes["confirmed"] else None
+        update_memory(state.db, item, changes, memory_actor(uid, user["name"]), stamp())
+    memory_changed(state, room, item)
     return memory_item(item)
 
 
@@ -1878,10 +1854,13 @@ async def edit_memory(rid: str, mid: str, data: MemoryPatch, user=Depends(curren
 async def confirm_memory(rid: str, mid: str, user=Depends(current_user), state=Depends(work)):
     uid = user["id"]
     room = state.room(rid, uid)
-    item = editable_memory(state, room, mid, uid)
-    if not item.get("confirmed"):
-        item.update(confirmed=True, confirmed_by=user["name"], updated_at=stamp())
-        save_memory(state, room, item)
+    with state.db.transaction():
+        item = editable_memory(state, room, mid, uid)
+        if item.get("confirmed"):
+            return memory_item(item)
+        update_memory(state.db, item, dict(confirmed=True, confirmed_by=user["name"]),
+                      memory_actor(uid, user["name"]), stamp())
+    memory_changed(state, room, item)
     return memory_item(item)
 
 
@@ -1889,10 +1868,9 @@ async def confirm_memory(rid: str, mid: str, user=Depends(current_user), state=D
 async def forget_memory(rid: str, mid: str, user=Depends(current_user), state=Depends(work)):
     uid = user["id"]
     room = state.room(rid, uid)
-    item = editable_memory(state, room, mid, uid)
     with state.db.transaction():
-        state.db.delete("wb_memory", mid)
-        restore_memory_predecessor(state, item)
+        item = editable_memory(state, room, mid, uid)
+        delete_memory(state.db, item, memory_actor(uid, user["name"]), stamp())
     memory_changed(state, room, item)
     return Response(status_code=204)
 
@@ -1915,7 +1893,7 @@ async def delete_session(rid: str, request: Request, confirm: bool = False, data
     with state.db.transaction():
         for collection in ("wb_posts", "wb_tasks", "wb_files", "wb_invites", "wb_usage",
                            "wb_branches", "wb_worktrees", "wb_approvals", "wb_events",
-                           "wb_combo_runs", "wb_private_verifications", "wb_review_conclusions"):
+                           "wb_combo_runs", "wb_private_verifications", "wb_review_conclusions", MEMORY_HISTORY):
             for entry in state.rows(collection, rid):
                 state.db.delete(collection, entry["id"])
         state.db.delete("wb_rooms", rid)

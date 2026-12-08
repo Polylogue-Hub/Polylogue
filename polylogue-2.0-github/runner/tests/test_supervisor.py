@@ -1,8 +1,12 @@
+import json
 from pathlib import Path
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
+from polylogue_runner.client import RemoteError
 from polylogue_runner.drivers.mock import MockDriver
+from polylogue_runner.protocol import path_spellings
 from polylogue_runner.remote import remote_id
 from polylogue_runner.supervisor import Supervisor
 from polylogue_runner.workspace import git, origin
@@ -218,3 +222,84 @@ class ExecuteTests(TestCase):
         self.assertEqual((done["status"], done["error"]["code"]), ("failed", "workspace_invalid"))
         self.assertEqual(list(outside.iterdir()), [])
         self.assertIsNone(self.remote_branch())
+
+
+
+class ToolServer(RunServer):
+    def __init__(self, features, *, list_error=None, call_error=None):
+        super().__init__(features)
+        self.list_error, self.call_error = list_error, call_error
+
+    def post(self, path, payload):
+        if path.endswith(("/tools", "/tools/call")):
+            self.posts.append((path, payload))
+            error = self.call_error if path.endswith("/call") else self.list_error
+            if error:
+                raise error
+            name = "tool_call_response" if path.endswith("/call") else "tools_response"
+            return protocol(name)
+        return super().post(path, payload)
+
+
+class ToolTests(TestCase):
+    def execute(self, server, steps):
+        # Exercise the supervisor's negotiation, driver and event delivery. The
+        # Git transport itself is covered separately by the two-runner test.
+        root = Path.cwd()
+        config = SimpleNamespace(home=root / "tests" / "tool-runner", data={"workspaces": {}})
+        self.repo = config.home / "worktrees" / protocol("claim_response_publish")["agent_run"]["id"]
+        tree = SimpleNamespace(base_sha="a" * 40, kept=None, remote=None)
+        workspace = mock.Mock()
+        workspace.location.return_value = self.repo
+        workspace.prepare.return_value = tree
+        workspace.finalize.return_value = protocol("complete_request")["result"]
+        mock_driver = MockDriver()
+        with mock.patch.object(mock_driver, "start", wraps=mock_driver.start) as start:
+            supervisor = Supervisor(config, server, [mock_driver], workspace=workspace, interval=0.05)
+            supervisor.hello()
+            run = protocol("claim_response_publish")["agent_run"]
+            run["prompt"] = "mock:" + json.dumps({"steps": steps}, ensure_ascii=False)
+            supervisor.execute(run, dict(fencing_token=1, ttl_s=60))
+        self.assertEqual(server.completed["status"], "succeeded", server.completed)
+        self.events = [e for path, body in server.posts if path.endswith("/events") for e in body["events"]]
+        return start.call_args.args[0]
+
+    def test_negotiates_calls_once_and_cleans_tool_arguments(self):
+        server = ToolServer(["tools"])
+        ident = protocol("claim_response_publish")["agent_run"]["id"]
+        location = Path.cwd() / "tests" / "tool-runner" / "worktrees" / ident
+        value = " ".join(path_spellings(location) + [server.token, "https://user:password@example.test"])
+        spec = self.execute(server, [dict(tool="memory_search", arguments={"query": value}),
+                                     dict(message="done")])
+        body = protocol("tool_call_request")
+        body["arguments"]["query"] = " ".join(["."] * len(path_spellings(location)) +
+                                              ["[redacted]", "https://example.test"])
+        prefix = "agent-runs/" + ident + "/tools"
+        self.assertEqual([post for post in server.posts if "/tools" in post[0]],
+                         [(prefix, protocol("tools_request")), (prefix + "/call", body)])
+        self.assertEqual(spec.tools, protocol("tools_response")["tools"])
+        self.assertEqual(spec.tools_hint, protocol("tools_response")["hint"])
+        (item,) = [event["item"] for event in self.events
+                   if event["type"] == "item.completed" and event["item"]["kind"] == "tool_call"]
+        self.assertEqual(json.loads(item["text"]), protocol("tool_call_response"))
+        self.assertEqual(self.events[0]["type"], "run.started")
+
+    def test_unsupported_and_failed_discovery_leave_run_usable(self):
+        for features, error in (([], None), (["tools"], RemoteError(500, "http_error"))):
+            with self.subTest(features=features):
+                server = ToolServer(features, list_error=error)
+                spec = self.execute(server, [dict(tool="memory_search"), dict(message="done")])
+                self.assertEqual((spec.tools, spec.tools_hint, spec.call_tool), ([], "", None))
+                self.assertEqual(len([p for p, _ in server.posts if "/tools" in p]), len(features))
+                self.assertEqual([e["type"] for e in self.events[:1 + bool(error)]],
+                                 ["run.started"] + (["warning"] if error else []))
+                if error:
+                    self.assertIn("http_error", self.events[1]["message"])
+
+    def test_tool_error_is_returned_without_retry_or_run_failure(self):
+        server = ToolServer(["tools"], call_error=RemoteError(0, "connection_error"))
+        self.execute(server, [dict(tool="memory_search"), dict(message="done")])
+        self.assertEqual(len([p for p, _ in server.posts if p.endswith("/tools/call")]), 1)
+        (error,) = [json.loads(e["item"]["text"]) for e in self.events
+                    if e["type"] == "item.completed" and e["item"]["kind"] == "tool_call"]
+        self.assertEqual(error, dict(ok=False, error=dict(code="unavailable", message="Shared memory is unavailable")))
