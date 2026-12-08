@@ -13,7 +13,6 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from .auth import (COOKIE, INVITE_ALPHABET, ApiError, current_user, effective_scheme, get_session, invite_expiry,
                    invite_is_expired, same_origin, verify_reauth)
 from .db import new_id, now
-from .links import purge_room_links
 from .permissions import can, require_can, user_role
 from .schemas import InviteLifetime, ReauthInput
 from .workbench_accounts import all_accounts
@@ -879,7 +878,10 @@ async def delete_session(rid: str, request: Request, confirm: bool = False, data
         state.db.delete("wb_rooms", rid)
         from .runner_service import purge_room_agent_runs
         purge_room_agent_runs(state.db, rid)
-        purge_room_links(state.db, rid)
+        # 联通节点已删除，旧记录随房间一起清理
+        for collection in ("links", "link_jobs"):
+            for entry in state.db.link_records(collection, rid):
+                state.db.delete(collection, entry["id"])
         for item in state.db.list("wb_memory"):
             if item["room_id"] == rid:
                 state.db.delete("wb_memory", item["id"])
@@ -930,7 +932,6 @@ async def remove_member(rid: str, mid: str, user=Depends(current_user), state=De
         lobby["selected"] = [aid for aid in lobby["selected"] if aid not in removed]
     with state.db.transaction():
         state.db.put("wb_rooms", rid, room)
-        purge_room_links(state.db, rid, member=mid)
         for entry in state.rows("wb_invites", rid):
             state.db.delete("wb_invites", entry["id"])
     for task in state.rows("wb_tasks", rid):

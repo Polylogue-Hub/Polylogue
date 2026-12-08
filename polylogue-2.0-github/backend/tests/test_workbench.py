@@ -202,15 +202,19 @@ class WorkbenchBoundaryTests(WorkbenchTestCase):
                 socket.receive_json()
             self.assertEqual(closed.exception.code, 4404)
 
-    def test_revoked_node_stays_revoked_after_member_rejoins(self):
-        room, session = self.room([self.agent(self.owner)], guests=(self.alice,))
-        link = f"/api/rooms/{session['id']}/links"
-        token = self.ok("POST", link, self.owner, json={"peer_id": self.alice[0], "name": "Fixture"})["token"]
-        headers = {"X-Polylogue-Node": token}
-        self.assertEqual(self.client.post("/api/links/poll", headers=headers).status_code, 200)
-        self.ok("DELETE", room + f"/members/{self.alice[0]}", self.owner)
-        self.invite(room, self.alice)
-        self.assertEqual(self.client.post("/api/links/poll", headers=headers).status_code, 401)
+    def test_deleting_a_room_clears_records_of_removed_features(self):
+        room, session = self.room([self.agent(self.owner)])
+        db = self.client.app.state.db
+        rid = session["id"]
+        legacy = [("wb_branches", "session_id"), ("wb_worktrees", "session_id"), ("wb_approvals", "session_id"),
+                  ("wb_events", "session_id"), ("wb_review_conclusions", "session_id"),
+                  ("links", "room_id"), ("link_jobs", "room_id")]
+        with db.transaction():
+            for collection, key in legacy:
+                db.put(collection, "old_" + collection, {"id": "old_" + collection, key: rid})
+        self.assertEqual(self.request("DELETE", room, self.owner).status_code, 204)
+        for collection, _ in legacy:
+            self.assertIsNone(db.get(collection, "old_" + collection), collection)
 
     def test_room_rejects_credential_bearing_repo_url(self):
         response = self.request("POST", "/api/sessions", self.owner, json={
