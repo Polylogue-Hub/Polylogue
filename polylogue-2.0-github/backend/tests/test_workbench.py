@@ -107,6 +107,29 @@ class WorkbenchBoundaryTests(WorkbenchTestCase):
         self.assertNotIn("session_flows", saved)
         self.assertEqual(saved["session_targets"], {session["id"]: ids[:1]})
 
+    def test_agents_no_longer_delegate_or_auto_reply(self):
+        first, second = self.agent(self.owner, name="First"), self.agent(self.owner, name="Second")
+        room, session = self.room([first, second])
+        self.ok("POST", room + "/start", self.owner)
+        db = self.client.app.state.db
+        with db.transaction():
+            stored = db.get("wb_rooms", session["id"])
+            db.put("wb_rooms", session["id"], stored | {"policy": {**(stored.get("policy") or {}),
+                                                                   "agent_to_agent": True, "auto_reply": True}})
+        policy = self.ok("GET", room, self.owner)["policy"]
+        self.assertNotIn("agent_to_agent", policy)
+        self.assertNotIn("auto_reply", policy)
+        self.assertEqual(self.request("PATCH", room + "/policy", self.owner, json={"agent_to_agent": True}).status_code, 400)
+        post = {"flow": "direct", "attachments": []}
+        self.ok("POST", room + "/posts", self.owner, json=post | {"content": "nobody picked", "agent_ids": []})
+        # The fake reply repeats the post, so the old delegation would have picked up @Second.
+        self.ok("POST", room + "/posts", self.owner, json=post | {"content": "please ask @Second", "agent_ids": [first["id"]]})
+        deadline = monotonic() + 5
+        while monotonic() < deadline and not any(t["status"] == "done" for t in db.list("wb_tasks")):
+            sleep(0.05)
+        sleep(0.5)
+        self.assertEqual([(t["agent_id"], t["status"]) for t in db.list("wb_tasks")], [(first["id"], "done")])
+
     def test_room_branch_worktree_authorization(self):
         agent = self.agent(self.owner)
         room, session = self.room([agent], guests=(self.alice,))

@@ -170,9 +170,6 @@ function Workbench({ id, area }: { id: string; area: Area }) {
           <button className="rule-chip" disabled={!isOwner} onClick={() => togglePolicy({ agents_open: !policy.agents_open })}>
             <span className={`sw ${policy.agents_open ? 'on' : ''}`} />开放调用
           </button>
-          <button className="rule-chip" disabled={!isOwner} onClick={() => togglePolicy({ agent_to_agent: !policy.agent_to_agent })}>
-            <span className={`sw ${policy.agent_to_agent ? 'on' : ''}`} />自动委托
-          </button>
           <button className="rule-chip" disabled={!isOwner} onClick={() => togglePolicy({ memory_auto: !(policy.memory_auto ?? true) })}>
             <span className={`sw ${policy.memory_auto !== false ? 'on' : ''}`} />记忆提炼
           </button>

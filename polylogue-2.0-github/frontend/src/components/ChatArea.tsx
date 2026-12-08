@@ -168,7 +168,6 @@ export function ChatArea({
           team
           disabled={disabled}
           budgetExceeded={s.budget_exceeded}
-          autoReply={s.policy?.auto_reply}
           attached={attached}
           setAttached={setAttached}
           relay={relay}

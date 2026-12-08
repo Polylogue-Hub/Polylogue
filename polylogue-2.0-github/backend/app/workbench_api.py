@@ -156,8 +156,6 @@ class LobbySize(Input):
 
 class PolicyPatch(Input):
     agents_open: bool | None = None
-    agent_to_agent: bool | None = None
-    auto_reply: bool | None = None
     context: Literal["memory", "recent", "full"] | None = None
     memory_auto: bool | None = None
     isolated_worktree: bool | None = None
@@ -2171,8 +2169,6 @@ async def post(rid: str, data: Post, user=Depends(current_user), state=Depends(w
         state.emit(room, "task", task)
     state.changed(room)
     state.schedule()
-    if not targets and session_policy(room)["auto_reply"]:
-        state.spawn(state.auto_route(room, post_data))
     if session_policy(room)["memory_auto"]:
         state.spawn(state.remember(rid, post_data))
     return public(post_data)
