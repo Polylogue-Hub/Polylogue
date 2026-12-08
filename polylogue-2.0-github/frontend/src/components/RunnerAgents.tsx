@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { runnerApi, type Runner, type RunnerAgent, type RunnerAgentInput } from '../api'
+import { runnerApi, type Runner, type RunnerAgent, type RunnerAgentInput, type SessionAgent } from '../api'
 
 const examples = [
   ['规划', '你负责规划，不写实现代码。分析需求，给出技术方案（要改哪些文件、怎么改）和可以逐条核对的验收标准。不要修改仓库里的文件，把完整方案写在最终回复里，它会被保存为交接文档交给执行方。'],
@@ -9,20 +9,24 @@ const examples = [
 
 const blank: RunnerAgentInput = { name: '', role: '', runner_id: '', workspace_id: '', driver: '', model: null }
 
-export function RunnerAgents({ roomId, userId, agents, refresh }: {
+export function RunnerAgents({ roomId, userId, agents, models, refresh }: {
   roomId: string
   userId: string
   agents: RunnerAgent[]
+  models: SessionAgent[]
   refresh(): Promise<RunnerAgent[]>
 }) {
   const [devices, setDevices] = useState<Runner[]>([])
   const [editing, setEditing] = useState<'new' | RunnerAgent | null>(null)
   const [draft, setDraft] = useState<RunnerAgentInput>(blank)
+  const [borrowing, setBorrowing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const mine = agents.filter(a => a.owner_id === userId)
   const others = agents.filter(a => a.owner_id !== userId)
   const device = devices.find(d => d.id === draft.runner_id)
+  const availableModels = models.filter(model => model.provider_id !== 'anthropic')
+  const missingModel = draft.borrow_model_id && !availableModels.some(model => model.agent_id === draft.borrow_model_id)
 
   useEffect(() => {
     let current = true
@@ -35,13 +39,15 @@ export function RunnerAgents({ roomId, userId, agents, refresh }: {
   function edit(agent: 'new' | RunnerAgent) {
     setError('')
     setEditing(agent)
+    setBorrowing(agent !== 'new' && Boolean(agent.borrow_model?.id ?? agent.borrow_model_id))
     if (agent === 'new') {
       const first = devices[0]
       setDraft({ ...blank, runner_id: first?.id ?? '', workspace_id: first?.workspaces[0]?.id ?? '',
         driver: first?.drivers[0]?.name ?? '' })
     } else {
-      const { name, role, runner_id, workspace_id, driver, model } = agent
-      setDraft({ name, role, runner_id, workspace_id, driver, model })
+      const { name, role, runner_id, workspace_id, driver, model, borrow_model } = agent
+      setDraft({ name, role, runner_id, workspace_id, driver, model,
+        borrow_model_id: borrow_model?.id ?? agent.borrow_model_id })
     }
   }
 
@@ -50,8 +56,9 @@ export function RunnerAgents({ roomId, userId, agents, refresh }: {
     setBusy(true)
     setError('')
     try {
-      if (editing === 'new') await runnerApi.createAgent(roomId, draft)
-      else await runnerApi.updateAgent(roomId, editing.id, draft)
+      const input = borrowing ? { ...draft, model: null } : { ...draft, borrow_model_id: null }
+      if (editing === 'new') await runnerApi.createAgent(roomId, input)
+      else await runnerApi.updateAgent(roomId, editing.id, input)
       setEditing(null)
       await refresh()
     } catch (err) { setError((err as Error).message) }
@@ -77,7 +84,10 @@ export function RunnerAgents({ roomId, userId, agents, refresh }: {
     </div>
     {mine.map(agent => <div className="wt-card" key={agent.id}>
       <div className="row gap2"><b className="grow">@{agent.name}</b><small>{agent.online ? '在线' : '离线'}</small></div>
-      <small>{agent.runner_name ?? '设备不可用'} · {agent.workspace_name ?? '工作区不可用'} · {agent.driver} · {agent.model ?? '默认模型'}</small>
+      <small>{agent.runner_name ?? '设备不可用'} · {agent.workspace_name ?? '工作区不可用'} · {agent.driver}
+        {' · '}{agent.borrow_model
+          ? `模型：${agent.borrow_model.name ?? '已移除'}（借用 ${agent.borrow_model.owner_name ?? '未知成员'}）`
+          : agent.model ?? '默认模型'}</small>
       <div className="row gap2">
         <button type="button" className="btn btn-quiet sm" disabled={busy} onClick={() => edit(agent)}>编辑</button>
         <button type="button" className="btn btn-quiet sm" disabled={busy} onClick={() => void remove(agent)}>删除</button>
@@ -104,8 +114,19 @@ export function RunnerAgents({ roomId, userId, agents, refresh }: {
         <option value="">选择 Driver</option>
         {device?.drivers.map(d => <option key={d.name} value={d.name}>{d.name}</option>)}
       </select></label>
-      <label>模型 <input placeholder="Driver 默认模型" value={draft.model ?? ''}
-        onChange={e => setDraft({ ...draft, model: e.target.value || null })} /></label>
+      <label>模型来源 <select value={borrowing ? 'room' : 'local'} onChange={e => setBorrowing(e.target.value === 'room')}>
+        <option value="local">本机 Codex 登录</option>
+        <option value="room">借用房间里的模型</option>
+      </select></label>
+      {borrowing ? <label>模型 <select required value={draft.borrow_model_id ?? ''}
+        onChange={e => setDraft({ ...draft, borrow_model_id: e.target.value || null })}>
+        <option value="">选择房间模型</option>
+        {missingModel && <option value={draft.borrow_model_id ?? ''} disabled>原模型已不可选</option>}
+        {availableModels.map(model => <option key={model.agent_id} value={model.agent_id}>
+          {model.name} · {model.owner_name}
+        </option>)}
+      </select></label> : <label>模型 <input placeholder="Driver 默认模型" value={draft.model ?? ''}
+        onChange={e => setDraft({ ...draft, model: e.target.value || null })} /></label>}
       <div className="row gap2">
         <button className="btn btn-pri sm" disabled={busy}>保存</button>
         <button type="button" className="btn sm" disabled={busy} onClick={() => setEditing(null)}>取消</button>
@@ -116,6 +137,7 @@ export function RunnerAgents({ roomId, userId, agents, refresh }: {
       <h3>其他成员的 Runner Agent</h3>
       {others.map(agent => <div className="wt-card" key={agent.id}>
         <b>{agent.owner_name} · @{agent.name}</b>
+        {agent.borrow_model && <small>模型：{agent.borrow_model.name ?? '已移除'}（借用 {agent.borrow_model.owner_name ?? '未知成员'}）</small>}
         <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 }}>{agent.role}</p>
       </div>)}
     </>}

@@ -53,6 +53,7 @@ export function RunCard({ run, userId, ownerId, onOpen, onContinue, onUpdate }: 
       <span className="badge">{runStatus[run.status]}</span>
       <span className="faint">任务 <code>{run.work_branch.split('/').at(-1)}</code></span>
     </header>
+    {run.borrowed_model && <small>模型：{run.borrowed_model.name ?? run.borrowed_model.model}（借用 {run.borrowed_model.owner_name ?? '未知成员'}）</small>}
     <p className="runner-run-text">{run.prompt}</p>
     {final && (long ? <details><summary>Agent 回复</summary><p className="runner-run-text">{final}</p></details>
       : <p className="runner-run-text">{final}</p>)}

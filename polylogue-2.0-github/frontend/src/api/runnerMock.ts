@@ -1,5 +1,5 @@
 import type { httpRunner } from './runner'
-import type { AgentRun, AgentRunEvent, Runner, RunnerAgent, RunnerAgentInput, RunInput } from './types'
+import type { AgentRun, AgentRunEvent, BorrowedModel, Runner, RunnerAgent, RunnerAgentInput, RunInput } from './types'
 import { MOCK_ME, emitMockRunner, mockRunnerSession } from './workspaceMock'
 
 const devices: Runner[] = []
@@ -33,7 +33,15 @@ function agentView(agent: RunnerAgent): RunnerAgent {
   const runner = devices.find(d => d.id === agent.runner_id && !d.revoked_at)
   const workspace = runner?.workspaces.find(w => w.id === agent.workspace_id)
   return { ...agent, runner_name: runner?.name ?? null, workspace_name: workspace?.name ?? null,
-    remote_id: workspace?.remote?.id ?? null, online: Boolean(runner?.online && workspace) }
+    remote_id: workspace?.remote?.id ?? null, online: Boolean(runner?.online && workspace),
+    borrow_model: borrowedModel(agent.session_id, agent.borrow_model_id) }
+}
+
+function borrowedModel(rid: string, id?: string | null): BorrowedModel | null {
+  if (!id) return null
+  const model = mockRunnerSession(rid).agents.find(agent => agent.agent_id === id)
+  return { id, name: model?.name ?? null, model: model?.model ?? null, owner_id: model?.owner_id ?? null,
+    owner_name: model?.owner_name ?? null }
 }
 
 function roomAgents(rid: string) {
@@ -57,11 +65,17 @@ function saveAgent(rid: string, input: RunnerAgentInput, existing?: RunnerAgent)
   if (!/^[^\s@]{1,16}$/u.test(input.name) || !role || Array.from(role).length > 2000 || input.model === '') {
     throw new Error('请检查名称、分工说明和模型')
   }
+  if (input.borrow_model_id) {
+    const model = mockRunnerSession(rid).agents.find(agent => agent.agent_id === input.borrow_model_id)
+    if (!model || model.state !== 'active') throw new Error('此房间中的模型不可借用')
+    if (model.provider_id === 'anthropic') throw new Error('此模型不支持 Responses API')
+  }
   const mine = roomAgents(rid).filter(a => a.owner_id === MOCK_ME.id)
   if (mine.some(a => a.name === input.name && a.id !== existing?.id)) throw new Error('已有同名 Runner Agent')
   if (!existing && mine.length >= 8) throw new Error('每位成员最多创建 8 个 Runner Agent')
   const now = new Date().toISOString()
-  const agent = agentView({ ...input, id: existing?.id ?? 'ragent_' + crypto.randomUUID(), role, model: input.model ?? null,
+  const agent = agentView({ ...input, id: existing?.id ?? 'ragent_' + crypto.randomUUID(), role,
+    model: input.borrow_model_id ? null : input.model ?? null,
     session_id: rid, owner_id: MOCK_ME.id, owner_name: MOCK_ME.name, runner_name: null,
     workspace_name: null, remote_id: null, online: false, created_at: existing?.created_at ?? now, updated_at: now })
   agents.set(agent.id, agent)
@@ -131,7 +145,8 @@ export const runnerMock: typeof httpRunner = {
 }
 
 function startRun(rid: string, input: RunInput, agent?: RunnerAgent): AgentRun {
-  if (mockRunnerSession(rid).phase === 'lobby') throw new Error('请等待房主开始协作')
+  const session = mockRunnerSession(rid)
+  if (session.phase === 'lobby') throw new Error('请等待房主开始协作')
   const prior = replay(rid, input.client_id)
   if (prior) return prior
   const prompt = input.prompt.trim()
@@ -148,8 +163,12 @@ function startRun(rid: string, input: RunInput, agent?: RunnerAgent): AgentRun {
   if (!runner.drivers.some(d => d.name === input.driver && d.available)) throw new Error('Driver 不可用')
   if (previous && (!previous.handoff || input.mode === 'read_only')) throw new Error('这次运行还没有推送，不能接手')
   if (previous && space?.remote?.id !== previous.remote_id) throw new Error('工作区不是同一个仓库的克隆')
+  if (agent?.borrow_model_id && !session.agents.some(model =>
+    model.agent_id === agent.borrow_model_id && model.state === 'active' && model.provider_id !== 'anthropic'
+  )) throw new Error('此房间中的模型不可借用')
   const run: AgentRun = { id, session_id: rid, created_by: MOCK_ME.id, created_by_name: MOCK_ME.name, created_at: new Date().toISOString(),
     agent_id: agent?.id ?? null, agent_name: agent?.name ?? null, agent_role: agent?.role ?? null,
+    borrowed_model: borrowedModel(rid, agent?.borrow_model_id),
     policy: { mode: input.mode ?? 'workspace_write', timeout_s: input.timeout_s ?? 1800 },
     runner_id: runner.id, runner_name: runner.name, workspace_name: space?.name || 'Demo', driver: input.driver, prompt,
     work_branch: previous?.work_branch || 'polylogue/arun/' + id.slice(-8), base_ref: previous?.base_ref || input.base_ref || 'main',
@@ -184,3 +203,13 @@ function startRun(rid: string, input: RunInput, agent?: RunnerAgent): AgentRun {
   }, 600)
   return { ...run }
 }
+
+const demoRunner = devices[0]
+const demoAgent = saveAgent('r_pay', {
+  name: '复核', role: '核对改动和测试结果。', driver: 'mock', runner_id: demoRunner.id,
+  workspace_id: demoRunner.workspaces[0].id, borrow_model_id: 'ag_zhe_trans',
+})
+startRun('r_pay', {
+  prompt: '复核退款流程的测试摘要。', driver: demoAgent.driver, runner_id: demoAgent.runner_id,
+  workspace_id: demoAgent.workspace_id, mode: 'read_only',
+}, demoAgent)

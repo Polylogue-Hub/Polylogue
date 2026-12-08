@@ -115,12 +115,14 @@ let agents: Agent[] = [
 /** 组员的 Agent：只保留公开字段 */
 const TEAM_AGENTS: SessionAgent[] = [
   { agent_id: 'ag_zhe_trans', owner_id: 'u_zhe', owner_name: '阿哲', name: '翻译', short: '译', color: '#0E8A9A', role: '中英互译，保留术语原文。',
-    state: 'active', health: 'ok', capabilities: { input: ['text'], tools: false, context_tokens: 128000 }, mine: false },
+    state: 'active', health: 'ok', capabilities: { input: ['text'], tools: false, context_tokens: 128000 }, mine: false,
+    model: 'gpt-5-mini', provider_id: 'openai', channel: 'official' },
 ]
 
 function toSessionAgent(a: Agent, state: 'active' | 'paused' = 'active'): SessionAgent {
   return { agent_id: a.id, owner_id: a.owner_id, owner_name: PEOPLE[a.owner_id]?.name ?? '', name: a.name, short: a.short, color: a.color, role: a.role,
-    state, health: a.health, capabilities: a.capabilities, mine: a.owner_id === MOCK_ME.id }
+    state, health: a.health, capabilities: a.capabilities, mine: a.owner_id === MOCK_ME.id,
+    model: a.model, provider_id: a.provider_id, channel: a.channel }
 }
 
 function lobbyAgent(a: Agent): LobbyAgent {
