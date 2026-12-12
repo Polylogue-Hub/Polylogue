@@ -36,7 +36,7 @@ runner_router = APIRouter(prefix="/api", route_class=LimitedRoute)
 DEVICE = "/runner/v1"
 LIMITS = dict(claim_wait_s=20, heartbeat_s=5, lease_ttl_s=s.TTL, max_events_per_batch=100, max_body_bytes=200000)
 # A Runner sends the optional v1 additions only after it sees the matching feature here.
-FEATURES = ["publish", "tools", "model"]
+FEATURES = ["publish", "tools", "model", "steer"]
 
 
 class RunnerHub:
@@ -444,5 +444,18 @@ async def cancel_run(rid: str, ident: str, request: Request, user=Depends(curren
         answer = s.cancel(db, run, user, now(), notices)
         if notices:
             audit(db, user, "agent_run.cancel", "agent_run", ident)
+    publish(request, notices)
+    return answer
+
+
+@runner_router.post(ROOM + "/{ident}/steer")
+async def steer_run(rid: str, ident: str, data: m.Steer, request: Request, user=Depends(current_user)):
+    db, notices = request.app.state.db, []
+    with db.transaction():
+        room = room_access(db, rid, user)
+        run = room_run(db, rid, ident)
+        require_can(user, "agent_run.cancel", room=room, agent_run=run)
+        answer = s.steer(db, run, user, data.message, now(), notices)
+        audit(db, user, "agent_run.steer", "agent_run", ident)
     publish(request, notices)
     return answer

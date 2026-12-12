@@ -117,7 +117,61 @@ def handoff(run):
 def view(run):
     """A run as members see it."""
     agent_fields = {key: run.get(key) for key in ("agent_id", "agent_name", "agent_role")}
-    return public(run) | agent_fields | {"handoff": handoff(run), "borrowed_model": run.get("borrowed_model")}
+    return public(run) | agent_fields | {
+        "handoff": handoff(run),
+        "borrowed_model": run.get("borrowed_model"),
+        "active_files": run.get("active_files", []),
+        "file_overlaps": run.get("file_overlaps", []),
+    }
+
+
+def _pinned_room_memory(db, rid, limit=5, max_chars=800):
+    items = []
+    total = 0
+    for entry in db.room_memory(rid):
+        if entry.get("scope") != "session" or entry.get("room_id") != rid:
+            continue
+        if not entry.get("pinned") or not entry.get("confirmed", True):
+            continue
+        if entry.get("deleted_at") or entry.get("superseded_by"):
+            continue
+        text = (entry.get("content") or "").strip()
+        if not text:
+            continue
+        line = f"- [{entry.get('kind', 'fact')}] {text[:200]}"
+        if total + len(line) > max_chars:
+            break
+        items.append(line)
+        total += len(line)
+        if len(items) >= limit:
+            break
+    return items
+
+
+def continuity_hint(run, db):
+    """Compact cross-turn continuity summary and pinned room conventions (kept separate from user prompt)."""
+    if db is None:
+        return ""
+    sections = []
+    if prev_id := run.get("continue_from"):
+        prev = db.get(RUNS, prev_id)
+        if prev:
+            res = prev.get("result") or {}
+            prev_actor = prev.get("agent_name") or prev.get("created_by_name") or "上一位成员"
+            lines = [
+                "【跨轮次延续上下文】",
+                f"- 接手自：{prev.get('created_by_name', '未知')}（{prev_actor}）",
+                f"- 任务分支：{prev.get('work_branch', '')}",
+            ]
+            if res.get("handoff_path"):
+                lines.append(f"- 交接文档：{res['handoff_path']}")
+            if res.get("files_changed"):
+                lines.append(f"- 上一轮改动：{res['files_changed']} 个文件（+{res.get('additions', 0)} / -{res.get('deletions', 0)}）")
+            sections.append("\n".join(lines))
+    pinned = _pinned_room_memory(db, run["session_id"])
+    if pinned:
+        sections.append("【房间置顶共享约定】\n" + "\n".join(pinned))
+    return "\n\n".join(sections)
 
 
 def instructed(run):
@@ -181,7 +235,8 @@ def queued(db, room, user, runner, workspace, spec, instant, notices, previous=N
                attempt=0, status="queued",
                error=None, result=None, usage=None, cancel_requested_at=None, cancel_requested_by=None,
                created_at=instant.isoformat(), claimed_at=None, started_at=None, finished_at=None,
-               last_seq=0, events_truncated=False, _lease=None, _last_client_seq=0, _memory_writes=0)
+               last_seq=0, events_truncated=False, active_files=[], file_overlaps=[],
+               _lease=None, _last_client_seq=0, _memory_writes=0, _steers=[], _acked_steer_id=0, _notified_overlaps=[])
     if borrowed_model is not None:
         run.update(model=borrowed_model["model"], borrowed_model=borrowed_model, _model_requests=0)
     event(db, run, instant, notices, "run.queued")
@@ -237,6 +292,8 @@ def claim(db, runner, instant, notices):
         fields = "id session_id driver model workspace_id base_ref work_branch policy attempt".split()
         job = {k: run[k] for k in fields}
         job["prompt"] = instructed(run)
+        if hint := continuity_hint(run, db):
+            job["continuity_hint"] = hint
         # Only a Runner that negotiated "publish" reports a remote, so only it receives these.
         if run.get("remote_id") and run["policy"].get("mode") == "workspace_write":
             job["publish"] = {"remote": run["_remote"], "continue": bool(run.get("continue_from"))}
@@ -255,9 +312,52 @@ def gap(expected):
     return ApiError(409, "seq_gap", "Unexpected event sequence", {"expected": expected})
 
 
+def _track_file_overlaps(db, run, touched_paths, instant, notices):
+    if not touched_paths:
+        return False
+    existing = list(run.get("active_files") or ())
+    merged = sorted(set(existing) | set(touched_paths))
+    changed = merged != existing
+    run["active_files"] = merged
+    notified = set(run.get("_notified_overlaps") or ())
+    for other in db.room_records(RUNS, run["session_id"]):
+        if other["id"] == run["id"] or other["status"] not in LEASED:
+            continue
+        overlap = sorted(set(merged) & set(other.get("active_files") or ()))
+        if not overlap:
+            continue
+        new_paths = [p for p in overlap if f"{other['id']}:{p}" not in notified]
+        if not new_paths:
+            continue
+        for p in new_paths:
+            notified.add(f"{other['id']}:{p}")
+        alert = dict(
+            paths=new_paths,
+            at=instant.isoformat(),
+            runs=[
+                dict(id=r["id"], agent_name=r.get("agent_name"), created_by_name=r.get("created_by_name"),
+                     work_branch=r.get("work_branch"))
+                for r in (run, other)
+            ],
+        )
+        run.setdefault("file_overlaps", []).append(alert)
+        other.setdefault("file_overlaps", []).append(alert)
+        other.setdefault("_notified_overlaps", [])
+        for p in new_paths:
+            key = f"{run['id']}:{p}"
+            if key not in other["_notified_overlaps"]:
+                other["_notified_overlaps"].append(key)
+        save(db, other, notices, changed=True)
+        notices.append((run["session_id"], dict(type="file_overlap", **alert)))
+        changed = True
+    run["_notified_overlaps"] = sorted(notified)
+    return changed
+
+
 def events(db, run, batch, instant, notices):
     verify_lease(run, batch["fencing_token"], instant)
     previous = run["status"], run["events_truncated"]
+    files_changed = False
     for value in batch["events"]:
         seq = value["client_seq"]
         if seq <= run["_last_client_seq"]:
@@ -266,15 +366,44 @@ def events(db, run, batch, instant, notices):
             raise gap(run["_last_client_seq"] + 1)
         if value["type"] == "run.started" and run["status"] == "claimed":
             run.update(status="running", started_at=instant.isoformat())
+        if value["type"] in ("item.started", "item.completed"):
+            item = value.get("item") or {}
+            if item.get("kind") == "file_change" and item.get("files"):
+                paths = [entry["path"] for entry in item["files"] if entry.get("path")]
+                if _track_file_overlaps(db, run, paths, instant, notices):
+                    files_changed = True
         fields = {k: v for k, v in value.items() if k not in {"type", "client_seq", "seq", "at"}}
         event(db, run, instant, notices, value["type"], **fields)
         run["_last_client_seq"] = seq
     for delta in batch["deltas"]:
         notices.append((run["session_id"], dict(delta, type="agent_run_delta", agent_run_id=run["id"])))
+    acked_steer = batch.get("acked_steer_id")
+    if acked_steer is not None and acked_steer > run.get("_acked_steer_id", 0):
+        run["_acked_steer_id"] = acked_steer
     run["_lease"]["expires_at"] = (instant + timedelta(seconds=TTL)).isoformat()
-    save(db, run, notices, changed=previous != (run["status"], run["events_truncated"]))
+    save(db, run, notices, changed=files_changed or previous != (run["status"], run["events_truncated"]))
+    pending_steers = [
+        dict(id=st["id"], message=st["message"], by_name=st["by_name"])
+        for st in run.get("_steers", ())
+        if st["id"] > run.get("_acked_steer_id", 0)
+    ]
     return dict(acked_client_seq=run["_last_client_seq"], cancel_requested=bool(run["cancel_requested_at"]),
-                lease_ttl_s=TTL)
+                lease_ttl_s=TTL, steers=pending_steers)
+
+
+def steer(db, run, user, message, instant, notices):
+    if run["status"] not in LEASED:
+        raise ApiError(409, "run_not_running", "Only an active running task can be steered")
+    steers = run.setdefault("_steers", [])
+    if len(steers) >= 20:
+        raise ApiError(409, "too_many_steers", "Too many mid-run steering instructions for one run")
+    steer_id = (steers[-1]["id"] if steers else 0) + 1
+    entry = dict(id=steer_id, message=message, by=user["id"], by_name=user["name"], at=instant.isoformat())
+    steers.append(entry)
+    event(db, run, instant, notices, "run.steer_requested", steer_id=steer_id, message=message,
+          by=user["id"], by_name=user["name"])
+    save(db, run, notices)
+    return dict(steer_id=steer_id, agent_run=view(run))
 
 
 def complete(db, run, payload, instant, notices):

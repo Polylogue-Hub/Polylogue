@@ -38,6 +38,7 @@ class Store:
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = RLock()
+        self._tx_depth = 0
         self.engine = create_engine(
             URL.create("sqlite", database=path),
             connect_args={"check_same_thread": False},
@@ -57,6 +58,16 @@ class Store:
                 run_id TEXT NOT NULL, seq INTEGER NOT NULL, value TEXT NOT NULL,
                 PRIMARY KEY (run_id, seq)
             );
+            CREATE TABLE IF NOT EXISTS room_events (
+                room TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                type TEXT NOT NULL,
+                visibility TEXT NOT NULL DEFAULT 'room',
+                value TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (room, seq)
+            );
+            CREATE INDEX IF NOT EXISTS room_events_created ON room_events(created_at);
             CREATE TABLE IF NOT EXISTS charges (
                 id INTEGER PRIMARY KEY, date TEXT NOT NULL, room TEXT NOT NULL,
                 member TEXT NOT NULL, user TEXT NOT NULL, amount INTEGER NOT NULL,
@@ -120,7 +131,11 @@ class Store:
                 self.conn.rollback()
             with self.conn.begin():
                 self.conn.exec_driver_sql("BEGIN IMMEDIATE")
-                yield
+                self._tx_depth += 1
+                try:
+                    yield
+                finally:
+                    self._tx_depth -= 1
 
     @serialized
     def close(self):
@@ -211,6 +226,62 @@ class Store:
     @serialized
     def delete_run_events(self, run_id):
         self.conn.exec_driver_sql("DELETE FROM agent_run_events WHERE run_id=?", (run_id,))
+
+    @serialized
+    def append_room_event(self, room, event_type, payload, visibility="room", created_at=None, max_keep=5000):
+        created = created_at or now().isoformat()
+
+        def _insert():
+            row = self.conn.exec_driver_sql(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM room_events WHERE room=?",
+                (room,),
+            ).fetchone()
+            seq = int(row[0])
+            stored = dict(payload, seq=seq)
+            self.conn.exec_driver_sql(
+                "INSERT INTO room_events (room, seq, type, visibility, value, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (room, seq, event_type, visibility, json.dumps(stored, ensure_ascii=False), created),
+            )
+            if max_keep and seq > max_keep:
+                self.conn.exec_driver_sql(
+                    "DELETE FROM room_events WHERE room=? AND seq<=?",
+                    (room, seq - max_keep),
+                )
+            return seq
+
+        if self._tx_depth > 0:
+            return _insert()
+        with self.transaction():
+            return _insert()
+
+    @serialized
+    def room_seq_bounds(self, room):
+        row = self.conn.exec_driver_sql(
+            "SELECT MIN(seq), MAX(seq) FROM room_events WHERE room=?",
+            (room,),
+        ).fetchone()
+        if not row or row[1] is None:
+            return 0, 0
+        return int(row[0]), int(row[1])
+
+    @serialized
+    def room_events_after(self, room, after_seq=0, limit=200, uid=None):
+        if uid is None:
+            rows = self.conn.exec_driver_sql(
+                "SELECT value FROM room_events WHERE room=? AND seq>? AND visibility='room' ORDER BY seq LIMIT ?",
+                (room, after_seq, limit),
+            ).fetchall()
+        else:
+            rows = self.conn.exec_driver_sql(
+                "SELECT value FROM room_events WHERE room=? AND seq>? AND (visibility='room' OR visibility=?) "
+                "ORDER BY seq LIMIT ?",
+                (room, after_seq, f"user:{uid}", limit),
+            ).fetchall()
+        return [json.loads(row[0]) for row in rows]
+
+    @serialized
+    def delete_room_events(self, room):
+        self.conn.exec_driver_sql("DELETE FROM room_events WHERE room=?", (room,))
 
     @serialized
     def put_message(self, message):

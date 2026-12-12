@@ -19,6 +19,7 @@ from .workbench_tools import assigned_tools
 
 
 ACTIVE = {"queued", "waiting", "running"}
+EPHEMERAL_EVENTS = {"snapshot", "presence", "task_delta", "agent_run_delta", "replay_done", "error"}
 COLORS = ("#c9744a", "#2f8f6f", "#4a73d9", "#5b5ee0", "#7a52c7", "#0e8a9a")
 DEFAULT_POLICY = dict(
     agents_open=True,
@@ -270,8 +271,10 @@ class Workbench:
         rid = room["id"]
         groups = self.projections(room, uid)
         posts, tasks, files = groups
+        _, latest_seq = self.db.room_seq_bounds(rid)
         result = dict(
             type="snapshot",
+            seq=latest_seq,
             session=self.session(room, uid, groups),
             posts=posts,
             tasks=tasks,
@@ -283,8 +286,14 @@ class Workbench:
             result.update(extra(room, uid))
         return result
 
-    def send(self, rid, event, permitted=None):
+    def send(self, rid, event, permitted=None, *, visibility="room", persist=True):
         room = self.db.get("wb_rooms", rid)
+        outgoing = event
+        if (room and persist and isinstance(event, dict)
+                and (event_type := event.get("type"))
+                and event_type not in EPHEMERAL_EVENTS):
+            seq = self.db.append_room_event(rid, event_type, event, visibility=visibility, created_at=stamp())
+            outgoing = {**event, "seq": seq}
         for queue, uid in tuple(self.sockets.get(rid, {}).items()):
             if not room or uid not in room["member_ids"]:
                 while not queue.empty():
@@ -298,14 +307,19 @@ class Workbench:
                     queue.get_nowait()
                 queue.put_nowait(self.snapshot(room, uid))
             else:
-                queue.put_nowait(event(uid) if callable(event) else event)
+                queue.put_nowait(outgoing(uid) if callable(outgoing) else outgoing)
 
     def changed(self, room):
         rid = room["id"]
-        self.send(rid, lambda uid: dict(type="session", session=self.session(room, uid)))
+        self.send(rid, lambda uid: dict(type="session", session=self.session(room, uid)), persist=False)
 
     def emit(self, room, type_, item):
-        self.send(room["id"], {"type": type_, type_: public(item)}, lambda uid: visible(item, uid))
+        visibility = "room"
+        if item.get("_private"):
+            visibility = f"user:{item['_private']}"
+        elif "uploader_id" in item and not item.get("shared"):
+            visibility = f"user:{item['uploader_id']}"
+        self.send(room["id"], {"type": type_, type_: public(item)}, lambda uid: visible(item, uid), visibility=visibility)
 
     def notify_user(self, uid: str, event: dict):
         for queue in tuple(self.user_sockets.get(uid, ())):

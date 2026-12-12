@@ -674,6 +674,12 @@ export interface RunnerAgent extends RunnerAgentInput {
 
 export type RunnerAgentRunInput = Pick<RunInput, 'prompt' | 'continue_from' | 'client_id'>
 
+export interface FileOverlapAlert {
+  paths: string[]
+  at: string
+  runs: { id: string; agent_name?: string | null; created_by_name?: string | null; work_branch?: string | null }[]
+}
+
 export interface AgentRun {
   id: string
   session_id: string
@@ -698,6 +704,8 @@ export interface AgentRun {
   remote_id?: string | null
   /** 分支已推送到远端后才有：交接文档路径、拉取命令（多行，每行一条）、开 PR 的链接（仅 GitHub）。 */
   handoff?: { path: string | null; pull_command: string; compare_url: string | null } | null
+  active_files?: string[]
+  file_overlaps?: FileOverlapAlert[]
   status: 'queued' | 'claimed' | 'running' | 'succeeded' | 'cancelled' | 'failed'
   last_seq: number
   events_truncated: boolean
@@ -738,9 +746,10 @@ export type RunnerEvent =
 
 export type SessionEvent =
   | RunnerEvent
-  | { type: 'runner_agents'; runner_agents: RunnerAgent[] }
+  | { type: 'runner_agents'; runner_agents: RunnerAgent[]; seq?: number }
   | {
       type: 'snapshot'
+      seq?: number
       agent_runs?: AgentRun[]
       runner_agents?: RunnerAgent[]
       session: Session
@@ -749,14 +758,16 @@ export type SessionEvent =
       files: SessionFile[]
       memory?: SessionMemory
     }
-  | { type: 'session'; session: Session }
-  | { type: 'post'; post: Post }
-  | { type: 'task'; task: Task }
+  | { type: 'replay_done'; seq: number }
+  | ({ type: 'file_overlap'; seq?: number } & FileOverlapAlert)
+  | { type: 'session'; session: Session; seq?: number }
+  | { type: 'post'; post: Post; seq?: number }
+  | { type: 'task'; task: Task; seq?: number }
   | { type: 'task_delta'; id: string; delta: string }
-  | { type: 'file'; file: SessionFile }
-  | { type: 'file_removed'; id: string }
+  | { type: 'file'; file: SessionFile; seq?: number }
+  | { type: 'file_removed'; id: string; seq?: number }
   | { type: 'presence'; online: string[] }
-  | { type: 'memory'; memory: SessionMemory }
+  | { type: 'memory'; memory: SessionMemory; seq?: number }
   | { type: 'error'; code: string; message: string }
 
 export type UserEvent =

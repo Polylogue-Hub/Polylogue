@@ -142,6 +142,12 @@ export const runnerMock: typeof httpRunner = {
     record(run, 'run.terminal', { status: run.status })
     return { ...run }
   },
+  steer: async (rid, id, message) => {
+    const run = find(rid, id)
+    if (!['claimed', 'running'].includes(run.status)) throw new Error('只有运行中的任务可以插话')
+    record(run, 'run.steer_requested', { message })
+    return { steer_id: run.last_seq, agent_run: { ...run } }
+  },
 }
 
 function startRun(rid: string, input: RunInput, agent?: RunnerAgent): AgentRun {
