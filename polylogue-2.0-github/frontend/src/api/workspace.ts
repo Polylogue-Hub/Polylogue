@@ -111,15 +111,22 @@ function connect(sessionId: string, opts: { onEvent(e: SessionEvent): void; onSt
   let ws: WebSocket | null = null
   let closed = false
   let attempt = 0
+  let lastSeq: number | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   const open = () => {
     opts.onStatus(attempt === 0 ? 'connecting' : 'reconnecting')
-    ws = new WebSocket(wsUrl(`/ws/sessions/${enc(sessionId)}`))
+    const query = lastSeq !== null ? `?after_seq=${lastSeq}` : ''
+    ws = new WebSocket(wsUrl(`/ws/sessions/${enc(sessionId)}${query}`))
     ws.onmessage = (ev) => {
       if (closed) return
       let event: SessionEvent
       try { event = JSON.parse(ev.data) as SessionEvent } catch { return }
-      if (event.type === 'snapshot') { attempt = 0; opts.onStatus('open') }
+      const seq = 'seq' in event && typeof event.seq === 'number' ? event.seq : null
+      if (seq !== null) {
+        if (event.type !== 'snapshot' && event.type !== 'replay_done' && lastSeq !== null && seq <= lastSeq) return
+        lastSeq = Math.max(lastSeq ?? 0, seq)
+      }
+      if (event.type === 'snapshot' || event.type === 'replay_done') { attempt = 0; opts.onStatus('open') }
       opts.onEvent(event)
     }
     ws.onclose = (ev) => {

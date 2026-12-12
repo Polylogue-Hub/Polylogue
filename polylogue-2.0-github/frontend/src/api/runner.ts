@@ -20,6 +20,8 @@ export const httpRunner = {
   create: (rid: string, input: RunInput) => req<AgentRun>('POST', room(rid), input),
   detail: (rid: string, id: string) => req<AgentRun>('GET', run(rid, id)),
   cancel: (rid: string, id: string) => req<AgentRun>('POST', run(rid, id) + '/cancel'),
+  steer: (rid: string, id: string, message: string) =>
+    req<{ steer_id: number; agent_run: AgentRun }>('POST', run(rid, id) + '/steer', { message }),
   events: (rid: string, id: string, after: number) =>
     req<{ events: AgentRunEvent[]; last_seq: number; status: AgentRun['status'] }>('GET', run(rid, id) + '/events?after_seq=' + after),
 }

@@ -106,6 +106,7 @@ class CodexHandle:
         self.lock = threading.RLock()
         self.done = threading.Event()
         self.interrupted = self.sent_interrupt = False
+        self.pending_steers = []
         self.thread_id = self.turn_id = self.timer = None
         self.usage = self.outcome = None
         self.last_usage = 0
@@ -143,6 +144,21 @@ class CodexHandle:
                 self.timer.daemon = True
                 self.timer.start()
 
+    def steer(self, message):
+        with self.lock:
+            if self.done.is_set() or self.interrupted:
+                return False
+            if self.turn_id and self.thread_id:
+                try:
+                    self.writer.request("turn/steer", dict(
+                        threadId=self.thread_id, expectedTurnId=self.turn_id, input=message,
+                    ))
+                    return True
+                except (OSError, ValueError):
+                    return False
+            self.pending_steers.append(message)
+            return True
+
     def kill(self):
         if not self.done.is_set():
             kill_tree(self.process)
@@ -179,6 +195,16 @@ class CodexHandle:
                 self.turn_id = params["turn"]["id"]
                 if self.interrupted:
                     self.interrupt()
+                elif getattr(self, "pending_steers", None) and self.thread_id:
+                    queued = list(self.pending_steers)
+                    self.pending_steers.clear()
+                    for message in queued:
+                        try:
+                            self.writer.request("turn/steer", dict(
+                                threadId=self.thread_id, expectedTurnId=self.turn_id, input=message,
+                            ))
+                        except (OSError, ValueError):
+                            break
         elif method in ("item/started", "item/completed"):
             starting = method == "item/started"
             item = item_view(params["item"], starting, self.cwd)
@@ -265,6 +291,8 @@ class CodexHandle:
                     prompt = self.spec.prompt
                     if tools_enabled and self.spec.tools_hint:
                         prompt += "\n\n---\n" + self.spec.tools_hint
+                    if self.spec.continuity_hint:
+                        prompt += "\n\n---\n" + self.spec.continuity_hint
                     turn = self.writer.request("turn/start", dict(threadId=self.thread_id,
                                                input=[dict(type="text", text=prompt, text_elements=[])]))
                 elif ident == turn:

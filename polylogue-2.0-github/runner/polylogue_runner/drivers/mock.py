@@ -44,12 +44,31 @@ class MockDriver:
 class MockHandle:
     def __init__(self, spec, cwd, sink):
         self.stop = threading.Event()
+        self.steered = threading.Event()
+        self._steer_lock = threading.Lock()
+        self._steers = []
         self.outcome = None
         self.thread = threading.Thread(target=self.execute, args=(spec, cwd, sink), daemon=True)
         self.thread.start()
 
     def interrupt(self):
         self.stop.set()
+        self.steered.set()
+
+    def steer(self, message):
+        if self.stop.is_set():
+            return False
+        with self._steer_lock:
+            self._steers.append(message)
+            self.steered.set()
+        return True
+
+    def _pop_steers(self):
+        with self._steer_lock:
+            items = list(self._steers)
+            self._steers.clear()
+            self.steered.clear()
+        return items
 
     def kill(self):
         self.interrupt()
@@ -70,11 +89,26 @@ class MockHandle:
                 steps = instruction["steps"]
             else:
                 steps = [dict(write="POLYLOGUE_MOCK.md", content=spec.prompt), dict(message=spec.prompt)]
+            steer_seq = 0
             for i, step in enumerate(steps):
                 if self.stop.is_set():
                     break
+                for guidance in self._pop_steers():
+                    steer_seq += 1
+                    last = f"[steered] {guidance}"
+                    ident = f"steer-{steer_seq}"
+                    item = dict(id=ident, kind="agent_message", title="Steer", text=last)
+                    sink.emit("item.started", item=dict(item, status="in_progress"))
+                    sink.emit("item.completed", item=dict(item, status="completed"))
                 if "sleep" in step:
-                    self.stop.wait(step["sleep"])
+                    self.steered.wait(step["sleep"])
+                    for guidance in self._pop_steers():
+                        steer_seq += 1
+                        last = f"[steered] {guidance}"
+                        ident = f"steer-{steer_seq}"
+                        item = dict(id=ident, kind="agent_message", title="Steer", text=last)
+                        sink.emit("item.started", item=dict(item, status="in_progress"))
+                        sink.emit("item.completed", item=dict(item, status="completed"))
                     continue
                 if "fail" in step:
                     self.outcome = DriverOutcome("failed", last, error=step["fail"])

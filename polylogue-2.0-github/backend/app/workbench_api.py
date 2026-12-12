@@ -876,6 +876,7 @@ async def delete_session(rid: str, request: Request, confirm: bool = False, data
             for entry in state.rows(collection, rid):
                 state.db.delete(collection, entry["id"])
         state.db.delete("wb_rooms", rid)
+        state.db.delete_room_events(rid)
         from .runner_service import purge_room_agent_runs
         purge_room_agent_runs(state.db, rid)
         # 联通节点已删除，旧记录随房间一起清理
@@ -1336,8 +1337,28 @@ async def assistant_chat(data: AssistantChatInput, user=Depends(current_user), s
     )
 
 
+@wb.get("/api/sessions/{rid}/events")
+async def session_events(
+    rid: str,
+    after_seq: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=500),
+    user=Depends(current_user),
+    state=Depends(work),
+):
+    room = state.room(rid, user["id"])
+    min_seq, max_seq = state.db.room_seq_bounds(room["id"])
+    reset = bool(min_seq > 0 and after_seq > 0 and after_seq < min_seq - 1)
+    if reset:
+        return dict(events=[], next_after_seq=max_seq, has_more=False, reset=True, latest_seq=max_seq)
+    fetched = state.db.room_events_after(room["id"], after_seq=after_seq, limit=limit + 1, uid=user["id"])
+    has_more = len(fetched) > limit
+    items = fetched[:limit]
+    next_seq = items[-1]["seq"] if items else max(after_seq, max_seq)
+    return dict(events=items, next_after_seq=next_seq, has_more=has_more, reset=False, latest_seq=max_seq)
+
+
 @wb.websocket("/ws/sessions/{rid}")
-async def socket_view(socket: WebSocket, rid: str):
+async def socket_view(socket: WebSocket, rid: str, after_seq: int | None = None):
     state = socket.app.state.workbench
     origin = socket.headers.get("origin")
     token = socket.cookies.get(COOKIE)
@@ -1356,7 +1377,20 @@ async def socket_view(socket: WebSocket, rid: str):
     queue = asyncio.Queue(maxsize=128)
     listeners = state.sockets.setdefault(rid, {})
     listeners[queue] = uid
-    queue.put_nowait(state.snapshot(room, uid))
+    replayed = False
+    if after_seq is not None and after_seq >= 0:
+        min_seq, max_seq = state.db.room_seq_bounds(rid)
+        in_window = (max_seq == 0 and after_seq == 0) or (
+            min_seq > 0 and after_seq >= min_seq - 1 and max_seq - after_seq <= 100
+        )
+        if in_window:
+            missed = state.db.room_events_after(rid, after_seq=after_seq, limit=100, uid=uid)
+            for item in missed:
+                queue.put_nowait(item)
+            queue.put_nowait(dict(type="replay_done", seq=max_seq))
+            replayed = True
+    if not replayed:
+        queue.put_nowait(state.snapshot(room, uid))
     state.send(rid, dict(type="presence", online=sorted(state.online(rid))))
 
     async def outgoing():

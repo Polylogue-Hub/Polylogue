@@ -1,5 +1,6 @@
 import argparse
 import getpass
+import os
 from pathlib import Path
 import sys
 
@@ -21,6 +22,7 @@ def main(argv=None):
     run = commands.add_parser("run")
     run.add_argument("--once", action="store_true")
     run.add_argument("--enable-mock", action="store_true")
+    run.add_argument("--slots", type=int, default=int(os.environ.get("POLYLOGUE_RUNNER_SLOTS", "1")))
     args = parser.parse_args(argv)
     config = Config()
     if args.command == "login":
@@ -66,7 +68,7 @@ def main(argv=None):
                 raise
             print("Server reachable; device token accepted")
         return
-    Supervisor(config, Client(config.data), drivers).run(args.once)
+    Supervisor(config, Client(config.data), drivers, slots=args.slots).run(args.once)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ class RunSpec:
     timeout_s: int
     tools: list[dict] = field(default_factory=list)
     tools_hint: str = ""
+    continuity_hint: str = ""
     call_tool: Callable[[str, dict], tuple[bool, dict]] | None = None
     model_relay: dict | None = field(default=None, repr=False)
 

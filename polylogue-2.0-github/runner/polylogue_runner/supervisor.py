@@ -25,17 +25,33 @@ class ModelUnavailable(RuntimeError):
 
 
 class Heartbeat:
-    def __init__(self, client, ident, lease, buffer, interval):
+    def __init__(self, client, ident, lease, buffer, interval, steer_enabled=False):
         self.client, self.prefix = client, f"agent-runs/{ident}/"
         self.token, self.ttl = lease["fencing_token"], lease["ttl_s"]
         self.buffer, self.interval = buffer, interval
+        self.steer_enabled = steer_enabled
         self.acked = 0
+        self.acked_steer_id = 0
+        self._steer_lock = threading.Lock()
+        self._seen_steers = set()
+        self._pending_steers = []
         self.rejection = None
         self.cancel = threading.Event()
         self.lost = threading.Event()
         self.stop = threading.Event()
         self.deadline = time.monotonic() + self.ttl
         self.thread = threading.Thread(target=self.loop, daemon=True)
+
+    def pop_steers(self):
+        with self._steer_lock:
+            items = list(self._pending_steers)
+            self._pending_steers.clear()
+            return items
+
+    def ack_steer(self, steer_id):
+        with self._steer_lock:
+            if steer_id > self.acked_steer_id:
+                self.acked_steer_id = steer_id
 
     def post(self, path, payload):
         while time.monotonic() < self.deadline:
@@ -50,9 +66,14 @@ class Heartbeat:
     def flush(self):
         sent = time.monotonic()
         empty = dict(fencing_token=self.token, events=[], deltas=[])
+        if self.steer_enabled and self.acked_steer_id:
+            empty["acked_steer_id"] = self.acked_steer_id
         if self.rejection is None:
+            batch = self.buffer.batch(self.token)
+            if self.steer_enabled and self.acked_steer_id:
+                batch["acked_steer_id"] = self.acked_steer_id
             try:
-                reply = self.post("events", self.buffer.batch(self.token))
+                reply = self.post("events", batch)
             except RemoteError as exc:
                 if lease_unavailable(exc) or not 400 <= exc.status < 500:
                     raise
@@ -67,6 +88,13 @@ class Heartbeat:
         self.buffer.ack(self.acked)
         if reply["cancel_requested"]:
             self.cancel.set()
+        if self.steer_enabled and reply.get("steers"):
+            with self._steer_lock:
+                for entry in reply["steers"]:
+                    sid = entry.get("id")
+                    if sid and sid not in self._seen_steers:
+                        self._seen_steers.add(sid)
+                        self._pending_steers.append(entry)
 
     def loop(self):
         try:
@@ -92,13 +120,17 @@ class Heartbeat:
 
 
 class Supervisor:
-    def __init__(self, config, client, drivers, workspace=None, interval=1):
+    def __init__(self, config, client, drivers, workspace=None, interval=1, slots=1):
         from .workspace import Workspaces
         self.config, self.client = config, client
         self.drivers = {d.name: d for d in drivers}
         self.workspace = workspace or Workspaces(config)
         self.interval = interval
+        self.slots = max(1, min(8, int(slots)))
         self.features = frozenset()
+        self._active_lock = threading.Lock()
+        self._active = {}
+        self.stop = threading.Event()
 
     def hello(self):
         cards = []
@@ -107,9 +139,11 @@ class Supervisor:
             info.pop("detail")
             cards.append(info)
         spaces = [{k: w[k] for k in ("id", "name", "default_branch")} for w in self.config.data["workspaces"].values()]
+        with self._active_lock:
+            active_ids = list(self._active)
         payload = dict(protocol=1, runner_version=__version__,
                        device=dict(name=platform.node() or "Runner", os=platform.system()+"-"+platform.machine()),
-                       drivers=cards, workspaces=spaces, slots=1, active_agent_run_ids=[])
+                       drivers=cards, workspaces=spaces, slots=self.slots, active_agent_run_ids=active_ids)
         reply = self.client.post("hello", payload)
         self.features = frozenset(reply.get("features") or ())
         if "publish" in self.features:
@@ -118,33 +152,63 @@ class Supervisor:
             from .workspace import origin
             for space, saved in zip(spaces, self.config.data["workspaces"].values()):
                 space["remote"] = origin(saved["path"])
-        if "model" in self.features:
-            payload["features"] = ["model"]
-        if self.features.intersection(("publish", "model")):
+        echoed = [f for f in ("model", "steer") if f in self.features]
+        if echoed:
+            payload["features"] = echoed
+        if self.features.intersection(("publish", "model", "steer")):
             reply = self.client.post("hello", payload)
         return reply
+
+    def _run_slot(self, run, lease):
+        ident = run["id"]
+        try:
+            self.execute(run, lease)
+        except Exception as exc:
+            logger.error("Run %s could not finish: %s", ident, type(exc).__name__)
+        finally:
+            with self._active_lock:
+                self._active.pop(ident, None)
 
     def run(self, once=False):
         with self.workspace.lock():
             self.workspace.cleanup()
             self.hello()
-            while True:
+            while not self.stop.is_set():
+                if not once and self.slots > 1:
+                    with self._active_lock:
+                        busy = len(self._active)
+                    if busy >= self.slots:
+                        self.stop.wait(min(0.2, self.interval))
+                        continue
                 try:
                     claim = self.client.post("claim", {"wait_s": 0 if once else 20})
                 except RemoteError as exc:
                     if once or (exc.status and exc.status < 500 and exc.status != 429):
                         raise
-                    time.sleep(2)
+                    self.stop.wait(2)
                     continue
                 if claim["agent_run"]:
-                    try:
-                        self.execute(claim["agent_run"], claim["lease"])
-                    except Exception as exc:
-                        if once:
-                            raise
-                        logger.error("Run %s could not finish: %s", claim["agent_run"]["id"], type(exc).__name__)
+                    if once or self.slots == 1:
+                        try:
+                            self.execute(claim["agent_run"], claim["lease"])
+                        except Exception as exc:
+                            if once:
+                                raise
+                            logger.error("Run %s could not finish: %s", claim["agent_run"]["id"], type(exc).__name__)
+                    else:
+                        ident = claim["agent_run"]["id"]
+                        worker = threading.Thread(
+                            target=self._run_slot, args=(claim["agent_run"], claim["lease"]), daemon=True,
+                        )
+                        with self._active_lock:
+                            self._active[ident] = worker
+                        worker.start()
                 if once:
                     return
+            with self._active_lock:
+                workers = list(self._active.values())
+            for worker in workers:
+                worker.join(10)
 
     def tool_options(self, beat, sink):
         if "tools" not in self.features:
@@ -189,7 +253,7 @@ class Supervisor:
         # Construct the sink before validating the checkout so a local setup
         # error can still be reported with the current lease.
         sink = Buffer(self.client.token, self.config.home / "worktrees" / ident, self.config.home)
-        beat = Heartbeat(self.client, ident, lease, sink, self.interval)
+        beat = Heartbeat(self.client, ident, lease, sink, self.interval, steer_enabled="steer" in self.features)
         tree = handle = result = relay = None
         outcome = DriverOutcome("failed", error=dict(code="internal", message="Run did not finish"))
         status = "failed"
@@ -222,9 +286,10 @@ class Supervisor:
                             raise ModelUnavailable("Could not start the local model relay") from None
                         sink.add_credential(relay.options["key"])
                     spec = RunSpec(ident, prompt, run["model"], run["policy"]["mode"], run["policy"]["timeout_s"],
+                                   continuity_hint=run.get("continuity_hint", ""),
                                    model_relay=relay.options if relay else None, **options)
                     handle = driver.start(spec, location, sink)
-                    outcome = self.wait_for_driver(handle, spec, beat)
+                    outcome = self.wait_for_driver(handle, spec, beat, sink)
             if outcome.status == "completed":
                 status = "succeeded"
             elif outcome.status == "interrupted" and beat.cancel.is_set():
@@ -302,13 +367,24 @@ class Supervisor:
                 raise
 
     @staticmethod
-    def wait_for_driver(handle, spec, beat):
+    def wait_for_driver(handle, spec, beat, sink=None):
         deadline = time.monotonic() + spec.timeout_s
         while True:
             if beat.lost.is_set() or time.monotonic() >= beat.deadline:
                 beat.lost.set()
                 handle.kill()
                 return DriverOutcome("interrupted")
+            for entry in beat.pop_steers():
+                sid, msg = entry["id"], entry["message"]
+                steer_fn = getattr(handle, "steer", None)
+                if callable(steer_fn) and steer_fn(msg):
+                    beat.ack_steer(sid)
+                    if sink is not None:
+                        sink.emit("run.steered", steer_id=sid, message=msg)
+                else:
+                    beat.ack_steer(sid)
+                    if sink is not None:
+                        sink.emit("warning", message="This driver does not support mid-run steering.")
             protocol_failed = beat.rejection is not None
             timed_out = time.monotonic() >= deadline
             if protocol_failed or timed_out or beat.cancel.is_set():

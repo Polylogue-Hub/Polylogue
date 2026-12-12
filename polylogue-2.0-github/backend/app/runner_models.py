@@ -136,6 +136,12 @@ class UsageEvent(ClientEvent):
     usage: Usage
 
 
+class SteeredEvent(ClientEvent):
+    type: Literal["run.steered"]
+    steer_id: int = Field(ge=1)
+    message: str = Field(max_length=8000)
+
+
 class Delta(Wire):
     item_id: Short
     channel: Literal["text", "output"]
@@ -144,9 +150,10 @@ class Delta(Wire):
 
 class Batch(Wire):
     fencing_token: int
-    events: list[Annotated[Started | ItemEvent | RequestEvent | WarningEvent | UsageEvent,
+    events: list[Annotated[Started | ItemEvent | RequestEvent | WarningEvent | UsageEvent | SteeredEvent,
                            Field(discriminator="type")]] = Field(max_length=100)
     deltas: list[Delta] = Field(max_length=64)
+    acked_steer_id: Count | None = None
 
 
 class Result(Wire):
@@ -220,3 +227,7 @@ class RunnerAgentRun(Wire):
     prompt: RunPrompt
     continue_from: Short | None = None
     client_id: Short | None = None
+
+
+class Steer(Wire):
+    message: RunPrompt

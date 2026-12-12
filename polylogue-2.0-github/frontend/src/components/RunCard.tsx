@@ -27,8 +27,13 @@ export function RunCard({ run, userId, ownerId, onOpen, onContinue, onUpdate }: 
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
   const [cancelling, setCancelling] = useState(false)
+  const [steering, setSteering] = useState(false)
+  const [steerOpen, setSteerOpen] = useState(false)
+  const [steerText, setSteerText] = useState('')
   const { handoff, result } = run
   const active = runInProgress(run)
+  const running = run.status === 'claimed' || run.status === 'running'
+  const overlaps = run.file_overlaps ?? []
   const final = result?.final_message
   const long = Boolean(final && (final.length > 500 || final.split('\n').length > 6))
 
@@ -46,6 +51,23 @@ export function RunCard({ run, userId, ownerId, onOpen, onContinue, onUpdate }: 
     finally { setCancelling(false) }
   }
 
+  async function sendSteer() {
+    const msg = steerText.trim()
+    if (!msg) return
+    setSteering(true)
+    setError('')
+    try {
+      const res = await runnerApi.steer(run.session_id, run.id, msg)
+      onUpdate(res.agent_run)
+      setSteerText('')
+      setSteerOpen(false)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setSteering(false)
+    }
+  }
+
   return <article className="wt-card col gap2 runner-run-card">
     <header className="row wrap gap2">
       <b>{run.created_by_name}</b>
@@ -59,6 +81,9 @@ export function RunCard({ run, userId, ownerId, onOpen, onContinue, onUpdate }: 
       : <p className="runner-run-text">{final}</p>)}
     {result && <small>{result.commits} 次提交 · {result.files_changed} 个文件 · +{result.additions} / −{result.deletions}</small>}
     {run.error && <p className="runner-run-text" role="alert">{run.error.code} · {run.error.message}</p>}
+    {overlaps.length > 0 && <p className="runner-run-text" role="status">
+      ⚠ 活跃文件冲突提醒：{Array.from(new Set(overlaps.flatMap(o => o.paths))).join('、')} 同时被其他运行修改中
+    </p>}
     {handoff ? <div className="col gap2">
       {handoff.path && <small>交接文档 <code>{handoff.path}</code></small>}
       <pre className="runner-run-command">{handoff.pull_command}</pre>
@@ -71,11 +96,20 @@ export function RunCard({ run, userId, ownerId, onOpen, onContinue, onUpdate }: 
       </div>
     </div> : !active && <small>{unpublishedReason(run)}</small>}
     <div className="row gap2">
+      {running && (userId === ownerId || userId === run.created_by) && <button type="button" className="btn sm"
+        onClick={() => setSteerOpen(v => !v)}>{steerOpen ? '收起插话' : '插话改方向'}</button>}
       {active && (userId === ownerId || userId === run.created_by) && <button type="button" className="btn sm"
         disabled={cancelling || Boolean(run.cancel_requested_at)} onClick={() => void cancel()}>
         {run.cancel_requested_at ? '正在取消' : '取消'}</button>}
       <button type="button" className="btn sm" onClick={onOpen}>查看过程</button>
     </div>
+    {running && steerOpen && <div className="row gap2">
+      <input type="text" className="grow" placeholder="给运行中的 Agent 补充指令或纠正方向…"
+        value={steerText} onChange={e => setSteerText(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter' && !steering) void sendSteer() }} />
+      <button type="button" className="btn btn-pri sm" disabled={steering || !steerText.trim()}
+        onClick={() => void sendSteer()}>{steering ? '发送中' : '发送'}</button>
+    </div>}
     {error && <p role="alert">{error}</p>}
   </article>
 }
